@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.0
+
+- Bulk parquet downloads, Retail and Pro: `bulkDatasets()`, `bulkLink(name, { exchange?, year? })` and `bulkFetch(name, { exchange?, year? })`, which returns the streaming `Response` for the whole file up to the latest session. The link needs no key and lasts 15 minutes.
+- `BulkDataset`, `BulkLink`, `BulkOptions` types.
+
 ## 0.4.0
 
 - `FORow` gains `iv`, `delta`, `gamma`, `theta`, `vega` (options that traded that day), returned by `foChain` and `foContract`.

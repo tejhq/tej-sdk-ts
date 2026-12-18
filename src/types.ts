@@ -332,6 +332,35 @@ export interface UnusualMeta {
   signal?: string;
 }
 
+export interface BulkDataset {
+  name: string;
+  description: string;
+  exchanges: string[];
+  /** First year per exchange; absent for sets that are one file. */
+  first_year?: Record<string, number>;
+}
+
+export interface BulkOptions {
+  /** `nse` (default) or `bse`; `all` for corporate actions. */
+  exchange?: string;
+  /** Needed by sets split by year. */
+  year?: number;
+}
+
+export interface BulkLink {
+  /** Works for 15 minutes and needs no key. */
+  url: string;
+  expires_at: string;
+  bytes: number;
+  updated_at: string;
+  format: "parquet";
+  dataset: string;
+  exchange: string;
+  year?: number;
+  /** File name on the server, e.g. `nse_2025.parquet`. */
+  file: string;
+}
+
 export interface Envelope<T> {
   data: T;
   meta?: Record<string, unknown>;

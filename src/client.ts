@@ -14,10 +14,13 @@ import {
   type Query,
   type Sleep,
 } from "./http.js";
-import { ValidationError } from "./errors.js";
+import { ServerError, ValidationError, fromStatus } from "./errors.js";
 import type {
   Action,
   AdjustedRow,
+  BulkDataset,
+  BulkLink,
+  BulkOptions,
   DeliveryRow,
   DateRange,
   Envelope,
@@ -318,6 +321,55 @@ export class Client {
   }
 
   /** One stock's unusual days over a range, back to 2010. Retail or Pro. */
+  // ---- bulk parquet downloads (Retail and Pro) ----------------------
+
+  /** Datasets you can download whole, with exchanges and first years. Retail or Pro. */
+  async bulkDatasets(): Promise<BulkDataset[]> {
+    return envelopeData<BulkDataset>(await this.get("/v1/bulk"));
+  }
+
+  /**
+   * A 15-minute link to one whole parquet file, up to the latest session. Retail or Pro.
+   * Sets split by year need `year`. The link needs no key. One call.
+   */
+  async bulkLink(name: string, opts: BulkOptions = {}): Promise<BulkLink> {
+    const body = await this.get(`/v1/bulk/${bulkName(name)}`, bulkQuery(opts));
+    if (!isRecord(body) || !isRecord(body.data)) throw new ServerError("unexpected bulk response shape");
+    const meta: Record<string, unknown> = isRecord(body.meta) ? { ...body.meta } : {};
+    delete meta.note;
+    delete meta.terms;
+    return { ...meta, ...body.data } as unknown as BulkLink;
+  }
+
+  /**
+   * Fetch one whole parquet file. Resolves to the streaming `Response` once
+   * headers arrive; read `arrayBuffer()` or pipe `body` to disk. Sends no key.
+   *
+   * ```ts
+   * const res = await c.bulkFetch("prices_adjusted", { year: 2025 });
+   * await pipeline(Readable.fromWeb(res.body!), createWriteStream("prices_adjusted_nse_2025.parquet"));
+   * ```
+   */
+  async bulkFetch(name: string, opts: BulkOptions = {}): Promise<Response> {
+    const link = await this.bulkLink(name, opts);
+    const res = await this.fetchImpl(link.url, { method: "GET", headers: { "User-Agent": USER_AGENT }, redirect: "follow" });
+    if (!res.ok) {
+      let code: string | undefined;
+      let message = `HTTP ${res.status}`;
+      try {
+        const b: unknown = await res.json();
+        if (isRecord(b)) {
+          if (typeof b.error === "string") code = b.error;
+          if (typeof b.message === "string") message = b.message;
+        }
+      } catch {
+        // non-JSON error body
+      }
+      throw fromStatus(res.status, message, code ? { errorCode: code } : {});
+    }
+    return res;
+  }
+
   async unusualHistory(symbol: string, opts: UnusualHistoryOptions = {}): Promise<UnusualRow[]> {
     const ex = unusualExchange(opts.exchange);
     const query = rangeQuery(opts);
@@ -325,6 +377,22 @@ export class Client {
     const body = await this.get(`/v1/unusual/${ex}/${normalizeSymbol(symbol)}`, query);
     return envelopeData<UnusualRow>(body);
   }
+}
+
+function bulkName(name: string): string {
+  const n = typeof name === "string" ? name.trim().toLowerCase() : "";
+  if (!/^[a-z_]{2,40}$/.test(n)) throw new ValidationError(`dataset name must be like 'prices_adjusted', got ${JSON.stringify(name)}`);
+  return n;
+}
+
+function bulkQuery(o: BulkOptions): Query {
+  const q: Query = {};
+  if (o.exchange !== undefined) q.exchange = String(o.exchange).trim().toLowerCase();
+  if (o.year !== undefined) {
+    if (!Number.isInteger(o.year)) throw new ValidationError(`year must be an integer, got ${JSON.stringify(o.year)}`);
+    q.year = o.year;
+  }
+  return q;
 }
 
 const UNUSUAL_SIGNALS = ["volume", "move", "gap", "delivery", "fut_oi", "high_52w", "low_52w"];
