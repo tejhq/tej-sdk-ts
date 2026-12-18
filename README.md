@@ -152,6 +152,23 @@ await c.unusual({ date: "2026-11-09", signal: "fut_oi" });
 await c.unusualHistory("DIVISLAB", { from: "2015-01-01" }); // one stock's unusual days
 ```
 
+## Bulk parquet downloads (Retail and Pro)
+
+Whole parquet files up to the latest session: prices, adjusted prices, delivery, metrics, corporate actions, symbol history, universe, F&O, Greeks, F&O stats, deals, insider trades, SAST, pledges, index membership and unusual activity. Each link request is one call.
+
+```ts
+import { createWriteStream } from "node:fs";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+
+await c.bulkDatasets(); // names, exchanges, first years
+
+const res = await c.bulkFetch("prices_adjusted", { year: 2025 });
+await pipeline(Readable.fromWeb(res.body!), createWriteStream("prices_adjusted_nse_2025.parquet"));
+
+const { url } = await c.bulkLink("fo", { year: 2026 }); // works 15 minutes, no key
+```
+
 ## API reference
 
 | Method | Endpoint | Tier | Returns |
@@ -179,6 +196,9 @@ await c.unusualHistory("DIVISLAB", { from: "2015-01-01" }); // one stock's unusu
 | `c.unusual({ date?, signal? })` | `GET /v1/unusual/nse` | retail | `UnusualRow[]` |
 | `c.unusualEnvelope({ date?, signal? })` | same, with `meta.date` and `meta.count` | retail | `Envelope<UnusualRow[]>` |
 | `c.unusualHistory(symbol, { from?, to?, signal? })` | `GET /v1/unusual/nse/{symbol}` | retail | `UnusualRow[]` |
+| `c.bulkDatasets()` | `GET /v1/bulk` | retail | `BulkDataset[]` |
+| `c.bulkLink(name, { exchange?, year? })` | `GET /v1/bulk/{name}` | retail | `BulkLink` |
+| `c.bulkFetch(name, { exchange?, year? })` | same, then fetches the file | retail | `Response` |
 | `c.health()`, `c.ready()` | `GET /health`, `GET /ready` | keyless | `Record<string, unknown>` |
 
 Symbols are uppercased and exchanges lowercased before the request. Dates must be `YYYY-MM-DD`. Every row type is exported, so `import type { OHLCV, MetricsRow } from "tejhq"` works.
@@ -259,5 +279,5 @@ MIT. Use it, fork it, ship products on top of it.
 - API docs: [tejhq.dev/docs](https://tejhq.dev/docs)
 - OpenAPI spec: [api.tejhq.dev/openapi.yaml](https://api.tejhq.dev/openapi.yaml)
 - Python SDK: [pypi.org/project/tejhq](https://pypi.org/project/tejhq/)
-- Bulk parquet: [huggingface.co/datasets/tejhq/indian-markets](https://huggingface.co/datasets/tejhq/indian-markets)
+- Bulk parquet to the end of the month before last, free: [huggingface.co/datasets/tejhq/indian-markets](https://huggingface.co/datasets/tejhq/indian-markets)
 - Issues: [github.com/tejhq/tej-sdk-ts/issues](https://github.com/tejhq/tej-sdk-ts/issues)
