@@ -361,6 +361,54 @@ export interface BulkLink {
   file: string;
 }
 
+export interface Shareholding {
+  /** Current NSE symbol. */
+  symbol: string;
+  /** From TejHQ symbol history. */
+  isin: string | null;
+  /** ISIN as reported in the filing; can be a placeholder or an older ISIN. */
+  isin_reported: string | null;
+  company: string | null;
+  /** Date the pattern is as of. */
+  period_end: string;
+  is_quarter_end: boolean;
+  /** Exchange dissemination time, IST, e.g. `2026-07-14T18:02:11+05:30`. */
+  broadcast_at: string | null;
+  /** Filing date. Use this, not `period_end`, as the point-in-time date. */
+  submitted_on: string | null;
+  promoter_pct: number | null;
+  public_pct: number | null;
+  dr_pct: number | null;
+  employee_trust_pct: number | null;
+  /** The row holds a revised filing, whose values were not known on the original `submitted_on`. */
+  is_revised: boolean;
+  revised_on: string | null;
+  revision_remark: string | null;
+  record_id: string | null;
+  xbrl_url: string | null;
+  source: string | null;
+}
+
+interface ShareholdingQuery {
+  /** NSE symbol, current or former. Not with `isin`. */
+  symbol?: string;
+  /** Matches the first nine characters of `isin`, or `isin_reported` exactly. */
+  isin?: string;
+  /** Only calendar quarter ends. */
+  quarterEndOnly?: boolean;
+  /** 1 to 2000, default 500. */
+  limit?: number;
+  /** 0 to 100000. */
+  offset?: number;
+}
+
+export interface ShareholdingOptions extends ShareholdingQuery, DateRange {}
+
+export interface ShareholdingLatestOptions extends ShareholdingQuery {
+  /** Only filings submitted on or before this date. */
+  asOf?: string;
+}
+
 export interface Envelope<T> {
   data: T;
   meta?: Record<string, unknown>;
