@@ -39,6 +39,9 @@ console.log(snap.length); // ~2300
 const acts = await c.actions("RELIANCE");
 console.log(acts[0]);
 // { exchange: 'NSE', type: 'dividend', ex_date: '2024-10-28', cash_amount: 10, ... }
+
+// Last nightly publish
+const { trading_date, stage } = await c.status();
 ```
 
 CommonJS works the same way:
@@ -164,6 +167,33 @@ await c.shareholding({ from: "2026-04-01", to: "2026-06-30" }); // every stock, 
 await c.shareholdingLatest({ asOf: "2026-10-01" }); // newest pattern per stock filed by then
 ```
 
+## Disclosures (Retail and Pro)
+
+NSE bulk and block deals since 2010, SEBI PIT insider trades and SAST Regulation 29 disclosures since December 2015, promoter pledges since 2014. Newest first, at most 2000 rows a call (default 500). Without `symbol` the range is capped: 366 days for deals, 31 for the rest.
+
+```ts
+await c.deals({ symbol: "INFY" }); // last 90 days
+await c.deals({ date: "2026-12-18", type: "block", excludeProp: true });
+await c.deals({ from: "2026-11-01", to: "2026-11-30", client: "kotak mahindra", side: "buy" });
+
+await c.insiderTrades({ symbol: "RELIANCE", from: "2024-01-01", category: "Promoter" });
+await c.sast({ from: "2026-12-01", to: "2026-12-18" });
+await c.pledges({ symbol: "ADANIPORTS", from: "2020-01-01" });
+```
+
+## Index membership (Retail and Pro)
+
+NSE index constituents through time, from NSE Indices press releases and the constituent files NSE publishes. Names work in any case, with spaces, hyphens or underscores; `banknifty` and `finnifty` also work.
+
+```ts
+await c.indices(); // names, size today, history_from, validation totals
+
+const members = await c.indexMembers("NIFTY 50", { date: "2015-03-31" });
+const changes = await c.indexChanges("nifty-bank", { from: "2020-01-01" }); // action: "in" | "out"
+await c.indexMembership({ symbol: "ZOMATO" }); // every index a stock was in, former symbols work
+await c.indexMembership({ isin: "INE002A01018" });
+```
+
 ## Bulk parquet downloads (Retail and Pro)
 
 Whole parquet files up to the latest session: prices, adjusted prices, delivery, metrics, corporate actions, symbol history, universe, F&O, Greeks, F&O stats, deals, insider trades, SAST, pledges, shareholding, index membership and unusual activity. Each link request is one call.
@@ -189,6 +219,7 @@ const { url } = await c.bulkLink("fo", { year: 2026 }); // works 15 minutes, no 
 | `c.ohlcvEnvelope(symbol, exchange, { from?, to? })` | same, with `meta` | keyless | `Envelope<OHLCV[]>` |
 | `c.snapshot(exchange, date)` | `GET /v1/snapshot/{exchange}?date=` | keyless | `SnapshotRow[]` |
 | `c.actions(symbol)` | `GET /v1/actions/{symbol}` | keyless | `Action[]` |
+| `c.status()` | `GET /v1/status` | keyless | `Status` |
 | `c.adjusted(symbol, exchange, { from?, to? })` | `GET /v1/adjusted/{exchange}/{symbol}` | free key | `AdjustedRow[]` |
 | `c.delivery(symbol, exchange?, { from?, to? })` | `GET /v1/delivery/{exchange}/{symbol}` | free key | `DeliveryRow[]` |
 | `c.symbols(exchange, { symbol } \| { isin })` | `GET /v1/symbols/{exchange}` | free key | `SymbolInterval[]` |
@@ -210,6 +241,14 @@ const { url } = await c.bulkLink("fo", { year: 2026 }); // works 15 minutes, no 
 | `c.unusualHistory(symbol, { from?, to?, signal? })` | `GET /v1/unusual/nse/{symbol}` | retail | `UnusualRow[]` |
 | `c.shareholding({ symbol?, isin?, from?, to?, quarterEndOnly?, limit?, offset? })` | `GET /v1/shareholding` | retail | `Shareholding[]` |
 | `c.shareholdingLatest({ symbol?, isin?, asOf?, quarterEndOnly?, limit?, offset? })` | `GET /v1/shareholding/latest` | retail | `Shareholding[]` |
+| `c.deals({ symbol?, date?, from?, to?, type?, side?, client?, excludeProp?, limit? })` | `GET /v1/deals` | retail | `Deal[]` |
+| `c.insiderTrades({ symbol?, date?, from?, to?, category?, side?, mode?, limit? })` | `GET /v1/insider` | retail | `InsiderTrade[]` |
+| `c.sast({ symbol?, date?, from?, to?, limit? })` | `GET /v1/sast` | retail | `SastDisclosure[]` |
+| `c.pledges({ symbol?, date?, from?, to?, limit? })` | `GET /v1/pledges` | retail | `PledgeEvent[]` |
+| `c.indices()` | `GET /v1/index` | retail | `IndexSummary[]` |
+| `c.indexMembers(name, { date? })` | `GET /v1/index/{name}` | retail | `IndexMember[]` |
+| `c.indexChanges(name, { from?, to?, limit? })` | `GET /v1/index/{name}/changes` | retail | `IndexChange[]` |
+| `c.indexMembership({ symbol?, isin?, limit? })` | `GET /v1/index/membership` | retail | `IndexSpan[]` |
 | `c.bulkDatasets()` | `GET /v1/bulk` | retail | `BulkDataset[]` |
 | `c.bulkLink(name, { exchange?, year? })` | `GET /v1/bulk/{name}` | retail | `BulkLink` |
 | `c.bulkFetch(name, { exchange?, year? })` | same, then fetches the file | retail | `Response` |
@@ -281,6 +320,8 @@ try {
 - **BSE delivery %**: 2024-07-08 to today, from the gross deliverables file (SCBSEALL) (free key)
 - **NSE F&O end of day**: 2010 to today, futures and options (Retail and Pro)
 - **NSE shareholding pattern**: December 2015 to today, per filing (Retail and Pro)
+- **NSE bulk and block deals**: 2010 to today; insider trades and SAST: December 2015 to today; pledges: 2014 to today (Retail and Pro)
+- **NSE index membership**: broad and sectoral NIFTY indices, start date per index from `indices()` (Retail and Pro)
 - **Cron refresh**: weekdays 18:30 IST, 21:30 IST retry
 
 Keyless endpoints are served at the Cloudflare edge from pre-rendered JSON, so most requests return in well under a second and repeat requests are cache hits. Keyed requests bypass the edge cache and carry `X-RateLimit-Limit-Day` and `X-RateLimit-Remaining-Day` headers: 1,000 a day and 300 a minute on a free key.

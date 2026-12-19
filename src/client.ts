@@ -21,6 +21,8 @@ import type {
   BulkDataset,
   BulkLink,
   BulkOptions,
+  Deal,
+  DealsOptions,
   DeliveryRow,
   DateRange,
   Envelope,
@@ -30,10 +32,22 @@ import type {
   FORow,
   FOStatsOptions,
   FOStatsRow,
+  IndexChange,
+  IndexChangesOptions,
+  IndexMember,
+  IndexMembershipOptions,
+  IndexSpan,
+  IndexSummary,
+  InsiderOptions,
+  InsiderTrade,
   Me,
   MetricsRow,
   OHLCV,
+  PledgeEvent,
+  PledgesOptions,
   ResolveHit,
+  SastDisclosure,
+  SastOptions,
   ScreenerMeta,
   ScreenerOptions,
   ScreenerRow,
@@ -41,6 +55,7 @@ import type {
   ShareholdingLatestOptions,
   ShareholdingOptions,
   SnapshotRow,
+  Status,
   SymbolInterval,
   UniverseMember,
   UniverseName,
@@ -125,6 +140,13 @@ export class Client {
   }
 
   // ---- keyless -------------------------------------------------------
+
+  /** Last nightly pipeline publish: `trading_date`, `stage` and timestamps. */
+  async status(): Promise<Status> {
+    const body = await this.get("/v1/status");
+    if (!isRecord(body)) throw new ServerError("unexpected status response shape");
+    return body as unknown as Status;
+  }
 
   /** End-of-day OHLCV rows for one symbol over a date range. */
   async ohlcv(symbol: string, exchange: string, range: DateRange = {}): Promise<OHLCV[]> {
@@ -402,17 +424,143 @@ export class Client {
     if (opts.asOf !== undefined) query.as_of = validateDate(opts.asOf, "asOf");
     return envelopeData<Shareholding>(await this.get("/v1/shareholding/latest", query));
   }
+
+  // ---- disclosures (Retail and Pro) ----------------------------------
+
+  /**
+   * NSE bulk and block deals since 2010, newest first. Pass `symbol`, or
+   * `date`, or `from` and `to`. Without `symbol` the range is at most 366
+   * days; with it and no dates, the last 90 days. Retail or Pro.
+   */
+  async deals(opts: DealsOptions): Promise<Deal[]> {
+    if (opts.symbol === undefined && opts.date === undefined && opts.from === undefined && opts.to === undefined) {
+      throw new ValidationError("pass symbol, or date, or from and to");
+    }
+    const query = eventQuery(opts);
+    if (opts.type !== undefined) {
+      const t = String(opts.type).trim().toLowerCase();
+      if (t !== "bulk" && t !== "block") throw new ValidationError("type must be bulk or block");
+      query.type = t;
+    }
+    eventSide(opts.side, query);
+    eventText(opts.client, "client", query);
+    if (opts.excludeProp !== undefined) query.exclude_prop = opts.excludeProp ? "true" : "false";
+    return envelopeData<Deal>(await this.get("/v1/deals", query));
+  }
+
+  /**
+   * SEBI PIT Regulation 7 insider trades since December 2015, newest
+   * broadcast first. `from` and `to` match `broadcast_at`. With `symbol` the
+   * default is the last 90 days; without, the last 7 and at most 31. Retail or Pro.
+   */
+  async insiderTrades(opts: InsiderOptions = {}): Promise<InsiderTrade[]> {
+    const query = eventQuery(opts);
+    eventText(opts.category, "category", query);
+    eventSide(opts.side, query);
+    eventText(opts.mode, "mode", query);
+    return envelopeData<InsiderTrade>(await this.get("/v1/insider", query));
+  }
+
+  /** SAST Regulation 29 disclosures since December 2015. Same range rules as `insiderTrades`. Retail or Pro. */
+  async sast(opts: SastOptions = {}): Promise<SastDisclosure[]> {
+    return envelopeData<SastDisclosure>(await this.get("/v1/sast", eventQuery(opts)));
+  }
+
+  /** SAST Regulation 31 promoter pledge events since 2014. Same range rules as `insiderTrades`. Retail or Pro. */
+  async pledges(opts: PledgesOptions = {}): Promise<PledgeEvent[]> {
+    return envelopeData<PledgeEvent>(await this.get("/v1/pledges", eventQuery(opts)));
+  }
+
+  // ---- index membership (Retail and Pro) -----------------------------
+
+  /** NSE indices with membership history: size today, `history_from`, validation totals. Retail or Pro. */
+  async indices(): Promise<IndexSummary[]> {
+    return envelopeData<IndexSummary>(await this.get("/v1/index"));
+  }
+
+  /**
+   * Members of one index on `date` (default today). `name` in any case, with
+   * spaces, hyphens or underscores: `NIFTY 50`, `nifty-next-50`, `banknifty`. Retail or Pro.
+   */
+  async indexMembers(name: string, opts: { date?: string } = {}): Promise<IndexMember[]> {
+    const query: Query = {};
+    if (opts.date !== undefined) query.date = validateDate(opts.date, "date");
+    return envelopeData<IndexMember>(await this.get(`/v1/index/${indexSlug(name)}`, query));
+  }
+
+  /**
+   * Inclusions and exclusions of one index effective between `from` (default
+   * 365 days before `to`) and `to` (default today), newest first. Retail or Pro.
+   */
+  async indexChanges(name: string, opts: IndexChangesOptions = {}): Promise<IndexChange[]> {
+    const query = rangeQuery(opts);
+    eventLimit(opts.limit, query);
+    return envelopeData<IndexChange>(await this.get(`/v1/index/${indexSlug(name)}/changes`, query));
+  }
+
+  /** Every index a stock was in, and when, by `symbol` (former ones work) or `isin`. Retail or Pro. */
+  async indexMembership(opts: IndexMembershipOptions): Promise<IndexSpan[]> {
+    if (opts.symbol !== undefined && opts.isin !== undefined) throw new ValidationError("pass symbol or isin, not both");
+    if (opts.symbol === undefined && opts.isin === undefined) throw new ValidationError("pass { symbol } or { isin }");
+    const query: Query = {};
+    if (opts.symbol !== undefined) query.symbol = normalizeSymbol(opts.symbol);
+    if (opts.isin !== undefined) query.isin = validIsin(opts.isin);
+    eventLimit(opts.limit, query);
+    return envelopeData<IndexSpan>(await this.get("/v1/index/membership", query));
+  }
+}
+
+function eventQuery(o: SastOptions): Query {
+  const q: Query = {};
+  if (o.symbol !== undefined) q.symbol = normalizeSymbol(o.symbol);
+  if (o.date !== undefined) {
+    if (o.from !== undefined || o.to !== undefined) throw new ValidationError("pass date, or from and to, not both");
+    q.date = validateDate(o.date, "date");
+  }
+  Object.assign(q, rangeQuery(o));
+  eventLimit(o.limit, q);
+  return q;
+}
+
+function eventLimit(limit: number | undefined, q: Query): void {
+  if (limit === undefined) return;
+  if (!Number.isInteger(limit) || limit < 1 || limit > 2000) throw new ValidationError("limit must be an integer from 1 to 2000");
+  q.limit = limit;
+}
+
+function eventSide(side: string | undefined, q: Query): void {
+  if (side === undefined) return;
+  const s = String(side).trim().toLowerCase();
+  if (s !== "buy" && s !== "sell") throw new ValidationError("side must be buy or sell");
+  q.side = s;
+}
+
+function eventText(value: string | undefined, field: string, q: Query): void {
+  if (value === undefined) return;
+  const v = String(value).trim().split(/\s+/).join(" ");
+  if (!/^[A-Za-z0-9 .,&()'/-]{1,60}$/.test(v)) {
+    throw new ValidationError(`${field} must be 1 to 60 letters, digits, spaces or . , & ( ) ' / -`);
+  }
+  q[field] = v;
+}
+
+function indexSlug(name: string): string {
+  const n = typeof name === "string" ? name.trim() : "";
+  if (!/^[A-Za-z0-9 _-]{1,60}$/.test(n)) throw new ValidationError(`index name must be like 'nifty-50', got ${JSON.stringify(name)}`);
+  return n.toLowerCase().replace(/[\s_]+/g, "-");
+}
+
+function validIsin(isin: string): string {
+  const v = String(isin).trim().toUpperCase();
+  if (!/^[A-Z0-9]{12}$/.test(v)) throw new ValidationError(`isin must be 12 letters or digits, got ${JSON.stringify(isin)}`);
+  return v;
 }
 
 function shareholdingQuery(o: ShareholdingLatestOptions): Query {
   if (o.symbol !== undefined && o.isin !== undefined) throw new ValidationError("pass symbol or isin, not both");
   const q: Query = {};
   if (o.symbol !== undefined) q.symbol = normalizeSymbol(o.symbol);
-  if (o.isin !== undefined) {
-    const isin = String(o.isin).trim().toUpperCase();
-    if (!/^[A-Z0-9]{12}$/.test(isin)) throw new ValidationError(`isin must be 12 letters or digits, got ${JSON.stringify(o.isin)}`);
-    q.isin = isin;
-  }
+  if (o.isin !== undefined) q.isin = validIsin(o.isin);
   if (o.quarterEndOnly !== undefined) q.quarter_end_only = o.quarterEndOnly ? "true" : "false";
   if (o.limit !== undefined) {
     if (!Number.isInteger(o.limit) || o.limit < 1 || o.limit > 2000) throw new ValidationError("limit must be an integer from 1 to 2000");

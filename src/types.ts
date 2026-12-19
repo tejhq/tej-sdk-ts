@@ -409,6 +409,202 @@ export interface ShareholdingLatestOptions extends ShareholdingQuery {
   asOf?: string;
 }
 
+export interface Status {
+  /** Last trading date the pipeline published. A stale date means a run was missed. */
+  trading_date: string;
+  stage: "prices" | "derived";
+  prices_published_at: string;
+  derived_published_at: string | null;
+  run_url: string | null;
+  generated_at: string;
+}
+
+interface EventQuery extends DateRange {
+  /** NSE symbol. Without it the range is capped, see each method. */
+  symbol?: string;
+  /** One date, `YYYY-MM-DD`. Not with `from` or `to`. */
+  date?: string;
+  /** 1 to 2000, default 500. Rows are newest first. */
+  limit?: number;
+}
+
+export type EventSide = "buy" | "sell" | "BUY" | "SELL";
+
+export interface DealsOptions extends EventQuery {
+  type?: "bulk" | "block";
+  side?: EventSide;
+  /** Part of the client name, case and punctuation ignored. */
+  client?: string;
+  /** Drop clients on the known high frequency and proprietary trading list. */
+  excludeProp?: boolean;
+}
+
+export interface InsiderOptions extends EventQuery {
+  /** Matches the start of the category: `Promoter` matches `Promoters` and `Promoter Group`. */
+  category?: string;
+  side?: EventSide;
+  /** Matches part of the mode, e.g. `Market`. */
+  mode?: string;
+}
+
+export type SastOptions = EventQuery;
+export type PledgesOptions = EventQuery;
+
+export interface Deal {
+  /** Trade date. */
+  date: string;
+  symbol: string;
+  isin: string | null;
+  deal_type: "bulk" | "block";
+  /** As published. */
+  client: string;
+  /** Upper case, punctuation stripped, LTD/LIMITED/PVT/PRIVATE unified. */
+  client_norm: string | null;
+  side: "BUY" | "SELL";
+  qty: number;
+  /** Trade or weighted average price. */
+  price: number;
+  /** qty times price, rupees. */
+  value: number | null;
+  remarks: string | null;
+  /** Client is on the known high frequency or proprietary trading list. */
+  is_prop: boolean;
+}
+
+export interface InsiderTrade {
+  /** Exchange dissemination time, IST, e.g. `2026-12-12T18:45:10+05:30`. */
+  broadcast_at: string;
+  symbol: string;
+  isin: string | null;
+  person: string | null;
+  /** Promoters, Promoter Group, Director, KMP, Designated Employees, Immediate relative, Other, as published. */
+  category: string | null;
+  security_type: string | null;
+  /** As filed: Buy, Sell, Pledge, Revoke, Invoke, ... */
+  txn_type: string | null;
+  side: "BUY" | "SELL" | null;
+  mode: string | null;
+  qty: number | null;
+  /** Rupees. */
+  value: number | null;
+  /** value / qty. */
+  price: number | null;
+  pre_qty: number | null;
+  pre_pct: number | null;
+  post_qty: number | null;
+  post_pct: number | null;
+  trade_from: string | null;
+  trade_to: string | null;
+  intimated_on: string | null;
+  /** Where executed. */
+  exchange: string | null;
+  filing_id: string | null;
+  record_id: string | null;
+  submission: "Original" | "Revision" | null;
+  source: "pit" | "pit_xbrl" | null;
+}
+
+export interface SastDisclosure {
+  /** Exchange dissemination time, IST. */
+  broadcast_at: string;
+  symbol: string;
+  isin: string | null;
+  acquirer: string | null;
+  is_promoter: boolean | null;
+  /** e.g. `29(1)`, `29(2)`. */
+  regulation: string | null;
+  mode: string | null;
+  side: "BUY" | "SELL" | null;
+  /** Shares acquired or disposed. */
+  qty: number | null;
+  /** Percent acquired or disposed. */
+  pct: number | null;
+  post_qty: number | null;
+  post_pct: number | null;
+  trade_from: string | null;
+  trade_to: string | null;
+  filing_id: string | null;
+  source: "reg29" | "sdd" | null;
+}
+
+export interface PledgeEvent {
+  /** Exchange dissemination time, IST. */
+  broadcast_at: string;
+  symbol: string;
+  isin: string | null;
+  promoter: string | null;
+  lender: string | null;
+  /** Creation, Release, Invocation or as published. */
+  event: string | null;
+  encumbrance_type: string | null;
+  /** Shares in this event. */
+  qty: number | null;
+  /** Promoter holding encumbered before, percent. */
+  pre_pct: number | null;
+  post_pct: number | null;
+  event_date: string | null;
+  filing_id: string | null;
+}
+
+export interface IndexSummary {
+  /** e.g. `NIFTY 50`. */
+  index: string;
+  /** e.g. `nifty-50`. */
+  slug: string;
+  /** Members today. */
+  size: number;
+  history_from: string;
+  /** Archived constituent lists checked. */
+  validation_captures: number;
+  validation_matched: number;
+  validation_expected: number;
+  /** matched / expected, null without captures. */
+  validation_rate: number | null;
+  /** Known accuracy limit. */
+  note: string | null;
+}
+
+export interface IndexMember {
+  /** Symbol at the time. */
+  symbol: string;
+  isin: string | null;
+  valid_from: string;
+  /** Last day as a member, inclusive. Null while current. */
+  valid_to: string | null;
+}
+
+export interface IndexChange {
+  /** First day the change applies. */
+  date: string;
+  action: "in" | "out";
+  symbol: string;
+  isin: string | null;
+}
+
+export interface IndexSpan {
+  index: string;
+  /** Symbol during this stretch. */
+  symbol: string;
+  isin: string | null;
+  valid_from: string;
+  /** Inclusive, null while current. */
+  valid_to: string | null;
+}
+
+export interface IndexChangesOptions extends DateRange {
+  /** 1 to 2000, default 500. */
+  limit?: number;
+}
+
+export interface IndexMembershipOptions {
+  /** NSE symbol, current or former. Not with `isin`. */
+  symbol?: string;
+  /** Matches on the first nine characters, so face value changes are followed. */
+  isin?: string;
+  /** 1 to 2000, default 500. */
+  limit?: number;
+}
+
 export interface Envelope<T> {
   data: T;
   meta?: Record<string, unknown>;
