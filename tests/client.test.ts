@@ -292,3 +292,81 @@ describe("shareholding", () => {
     expect(calls).toHaveLength(0);
   });
 });
+
+describe("status", () => {
+  it("returns the pipeline record", async () => {
+    const body = { trading_date: "2026-12-18", stage: "derived", prices_published_at: "x", derived_published_at: null, run_url: null, generated_at: "y" };
+    const { c, calls } = client([{ body }]);
+    expect((await c.status()).trading_date).toBe("2026-12-18");
+    expect(calls[0]?.url).toBe("https://api.tejhq.dev/v1/status");
+  });
+});
+
+describe("disclosures", () => {
+  it("deals, insider, sast, pledges urls", async () => {
+    const { c, calls } = client(Array.from({ length: 7 }, () => ({ body: { data: [{ symbol: "INFY" }], meta: { count: 1, truncated: false } } })));
+    expect((await c.deals({ symbol: "infy" }))[0]?.symbol).toBe("INFY");
+    await c.deals({ from: "2026-11-01", to: "2026-11-30", type: "block", side: "buy", client: "  Kotak  Mahindra M.F. ", excludeProp: true, limit: 2000 });
+    await c.deals({ date: "2026-12-18", excludeProp: false });
+    await c.insiderTrades();
+    await c.insiderTrades({ symbol: "TCS", from: "2026-01-01", category: "Promoter", side: "SELL", mode: "Market Sale", limit: 10 });
+    await c.sast({ date: "2026-12-18" });
+    await c.pledges({ symbol: "adaniports", from: "2020-01-01" });
+    expect(calls.map((x) => x.url)).toEqual([
+      "https://api.tejhq.dev/v1/deals?symbol=INFY",
+      "https://api.tejhq.dev/v1/deals?from=2026-11-01&to=2026-11-30&limit=2000&type=block&side=buy&client=Kotak+Mahindra+M.F.&exclude_prop=true",
+      "https://api.tejhq.dev/v1/deals?date=2026-12-18&exclude_prop=false",
+      "https://api.tejhq.dev/v1/insider",
+      "https://api.tejhq.dev/v1/insider?symbol=TCS&from=2026-01-01&limit=10&category=Promoter&side=sell&mode=Market+Sale",
+      "https://api.tejhq.dev/v1/sast?date=2026-12-18",
+      "https://api.tejhq.dev/v1/pledges?symbol=ADANIPORTS&from=2020-01-01",
+    ]);
+  });
+
+  it("validates before any request", async () => {
+    const { c, calls } = client([]);
+    await expect(c.deals({})).rejects.toThrow(/pass symbol/);
+    await expect(c.deals({ date: "2026-12-18", from: "2026-12-01" })).rejects.toThrow(/not both/);
+    await expect(c.deals({ symbol: "INFY", type: "spot" as unknown as "bulk" })).rejects.toThrow(/type/);
+    await expect(c.deals({ symbol: "INFY", side: "hold" as unknown as "buy" })).rejects.toThrow(/side/);
+    await expect(c.deals({ symbol: "INFY", client: "a;b" })).rejects.toThrow(/client/);
+    await expect(c.deals({ symbol: "INFY", client: "x".repeat(61) })).rejects.toThrow(/client/);
+    await expect(c.insiderTrades({ limit: 0 })).rejects.toThrow(/limit/);
+    await expect(c.insiderTrades({ mode: "" })).rejects.toThrow(/mode/);
+    await expect(c.sast({ to: "2026/12/18" })).rejects.toThrow(/to/);
+    await expect(c.pledges({ symbol: "bad sym" })).rejects.toThrow(/symbol/);
+    expect(calls).toHaveLength(0);
+  });
+});
+
+describe("index membership", () => {
+  it("indices, members, changes, membership urls", async () => {
+    const { c, calls } = client(Array.from({ length: 6 }, () => ({ body: { data: [{ index: "NIFTY 50", symbol: "INFY" }], meta: { count: 1 } } })));
+    expect((await c.indices())[0]?.index).toBe("NIFTY 50");
+    await c.indexMembers("NIFTY 50");
+    await c.indexMembers("nifty_next_50", { date: "2020-03-31" });
+    await c.indexChanges("BankNifty", { from: "2024-01-01", to: "2024-12-31", limit: 50 });
+    await c.indexMembership({ symbol: "zomato" });
+    await c.indexMembership({ isin: "ine002a01018", limit: 100 });
+    expect(calls.map((x) => x.url)).toEqual([
+      "https://api.tejhq.dev/v1/index",
+      "https://api.tejhq.dev/v1/index/nifty-50",
+      "https://api.tejhq.dev/v1/index/nifty-next-50?date=2020-03-31",
+      "https://api.tejhq.dev/v1/index/banknifty/changes?from=2024-01-01&to=2024-12-31&limit=50",
+      "https://api.tejhq.dev/v1/index/membership?symbol=ZOMATO",
+      "https://api.tejhq.dev/v1/index/membership?isin=INE002A01018&limit=100",
+    ]);
+  });
+
+  it("validates before any request", async () => {
+    const { c, calls } = client([]);
+    await expect(c.indexMembers("")).rejects.toThrow(/index name/);
+    await expect(c.indexMembers("nifty/50")).rejects.toThrow(/index name/);
+    await expect(c.indexMembers("nifty-50", { date: "today" })).rejects.toThrow(/date/);
+    await expect(c.indexChanges("nifty-50", { limit: 2001 })).rejects.toThrow(/limit/);
+    await expect(c.indexMembership({})).rejects.toThrow(/symbol/);
+    await expect(c.indexMembership({ symbol: "INFY", isin: "INE009A01021" })).rejects.toThrow(/not both/);
+    await expect(c.indexMembership({ isin: "INE0" })).rejects.toThrow(/isin/);
+    expect(calls).toHaveLength(0);
+  });
+});

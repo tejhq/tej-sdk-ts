@@ -4,6 +4,10 @@
 
 - NSE shareholding pattern summaries since December 2015, Retail and Pro: `shareholding({ symbol?, isin?, from?, to?, quarterEndOnly?, limit?, offset? })` for history and `shareholdingLatest({ symbol?, isin?, asOf?, quarterEndOnly?, limit?, offset? })` for the newest period per stock, optionally as filed by `asOf`.
 - `Shareholding`, `ShareholdingOptions`, `ShareholdingLatestOptions` types.
+- NSE disclosures, Retail and Pro: `deals({ symbol?, date?, from?, to?, type?, side?, client?, excludeProp?, limit? })` for bulk and block deals since 2010, `insiderTrades({ symbol?, date?, from?, to?, category?, side?, mode?, limit? })` for SEBI PIT trades and `sast(...)` for SAST Regulation 29 disclosures since December 2015, `pledges(...)` for promoter pledges since 2014.
+- NSE index membership, Retail and Pro: `indices()`, `indexMembers(name, { date? })`, `indexChanges(name, { from?, to?, limit? })` and `indexMembership({ symbol? | isin?, limit? })`.
+- `status()`: last nightly pipeline publish, keyless.
+- `Deal`, `DealsOptions`, `InsiderTrade`, `InsiderOptions`, `SastDisclosure`, `SastOptions`, `PledgeEvent`, `PledgesOptions`, `EventSide`, `IndexSummary`, `IndexMember`, `IndexChange`, `IndexChangesOptions`, `IndexSpan`, `IndexMembershipOptions`, `Status` types.
 
 ## 0.5.0
 
