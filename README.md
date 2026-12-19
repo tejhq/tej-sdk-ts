@@ -152,9 +152,21 @@ await c.unusual({ date: "2026-11-09", signal: "fut_oi" });
 await c.unusualHistory("DIVISLAB", { from: "2015-01-01" }); // one stock's unusual days
 ```
 
+## Shareholding (Retail and Pro)
+
+NSE shareholding pattern summaries since December 2015: promoter, public, depository receipt and employee trust percent per filing. Use `submitted_on` as the point-in-time date, not `period_end`. Only the latest revision of each filing is kept; `is_revised` flags it.
+
+```ts
+const rows = await c.shareholding({ symbol: "INFY", quarterEndOnly: true }); // full history
+for (const r of rows) console.log(r.period_end, r.submitted_on, r.promoter_pct, r.public_pct);
+
+await c.shareholding({ from: "2026-04-01", to: "2026-06-30" }); // every stock, at most 184 days
+await c.shareholdingLatest({ asOf: "2026-10-01" }); // newest pattern per stock filed by then
+```
+
 ## Bulk parquet downloads (Retail and Pro)
 
-Whole parquet files up to the latest session: prices, adjusted prices, delivery, metrics, corporate actions, symbol history, universe, F&O, Greeks, F&O stats, deals, insider trades, SAST, pledges, index membership and unusual activity. Each link request is one call.
+Whole parquet files up to the latest session: prices, adjusted prices, delivery, metrics, corporate actions, symbol history, universe, F&O, Greeks, F&O stats, deals, insider trades, SAST, pledges, shareholding, index membership and unusual activity. Each link request is one call.
 
 ```ts
 import { createWriteStream } from "node:fs";
@@ -196,6 +208,8 @@ const { url } = await c.bulkLink("fo", { year: 2026 }); // works 15 minutes, no 
 | `c.unusual({ date?, signal? })` | `GET /v1/unusual/nse` | retail | `UnusualRow[]` |
 | `c.unusualEnvelope({ date?, signal? })` | same, with `meta.date` and `meta.count` | retail | `Envelope<UnusualRow[]>` |
 | `c.unusualHistory(symbol, { from?, to?, signal? })` | `GET /v1/unusual/nse/{symbol}` | retail | `UnusualRow[]` |
+| `c.shareholding({ symbol?, isin?, from?, to?, quarterEndOnly?, limit?, offset? })` | `GET /v1/shareholding` | retail | `Shareholding[]` |
+| `c.shareholdingLatest({ symbol?, isin?, asOf?, quarterEndOnly?, limit?, offset? })` | `GET /v1/shareholding/latest` | retail | `Shareholding[]` |
 | `c.bulkDatasets()` | `GET /v1/bulk` | retail | `BulkDataset[]` |
 | `c.bulkLink(name, { exchange?, year? })` | `GET /v1/bulk/{name}` | retail | `BulkLink` |
 | `c.bulkFetch(name, { exchange?, year? })` | same, then fetches the file | retail | `Response` |
@@ -266,6 +280,7 @@ try {
 - **NSE delivery %**: 2010-01-04 to today, from the security-wise delivery position (MTO) file (free key)
 - **BSE delivery %**: 2024-07-08 to today, from the gross deliverables file (SCBSEALL) (free key)
 - **NSE F&O end of day**: 2010 to today, futures and options (Retail and Pro)
+- **NSE shareholding pattern**: December 2015 to today, per filing (Retail and Pro)
 - **Cron refresh**: weekdays 18:30 IST, 21:30 IST retry
 
 Keyless endpoints are served at the Cloudflare edge from pre-rendered JSON, so most requests return in well under a second and repeat requests are cache hits. Keyed requests bypass the edge cache and carry `X-RateLimit-Limit-Day` and `X-RateLimit-Remaining-Day` headers: 1,000 a day and 300 a minute on a free key.

@@ -37,6 +37,9 @@ import type {
   ScreenerMeta,
   ScreenerOptions,
   ScreenerRow,
+  Shareholding,
+  ShareholdingLatestOptions,
+  ShareholdingOptions,
   SnapshotRow,
   SymbolInterval,
   UniverseMember,
@@ -320,7 +323,6 @@ export class Client {
     return isRecord(body) ? (body as unknown as Envelope<UnusualRow[]> & { meta?: UnusualMeta }) : { data: [] };
   }
 
-  /** One stock's unusual days over a range, back to 2010. Retail or Pro. */
   // ---- bulk parquet downloads (Retail and Pro) ----------------------
 
   /** Datasets you can download whole, with exchanges and first years. Retail or Pro. */
@@ -370,6 +372,7 @@ export class Client {
     return res;
   }
 
+  /** One stock's unusual days over a range, back to 2010. Retail or Pro. */
   async unusualHistory(symbol: string, opts: UnusualHistoryOptions = {}): Promise<UnusualRow[]> {
     const ex = unusualExchange(opts.exchange);
     const query = rangeQuery(opts);
@@ -377,6 +380,49 @@ export class Client {
     const body = await this.get(`/v1/unusual/${ex}/${normalizeSymbol(symbol)}`, query);
     return envelopeData<UnusualRow>(body);
   }
+
+  // ---- shareholding (Retail and Pro) ---------------------------------
+
+  /**
+   * NSE shareholding pattern summaries since December 2015, by symbol then
+   * `period_end`. `from` and `to` match `period_end`. With `symbol` or `isin`
+   * the default is all history; without, at most 184 days. Retail or Pro.
+   */
+  async shareholding(opts: ShareholdingOptions = {}): Promise<Shareholding[]> {
+    const query = { ...shareholdingQuery(opts), ...rangeQuery(opts) };
+    return envelopeData<Shareholding>(await this.get("/v1/shareholding", query));
+  }
+
+  /**
+   * Newest `period_end` per symbol. With `asOf` only filings submitted on or
+   * before it count. Retail or Pro.
+   */
+  async shareholdingLatest(opts: ShareholdingLatestOptions = {}): Promise<Shareholding[]> {
+    const query = shareholdingQuery(opts);
+    if (opts.asOf !== undefined) query.as_of = validateDate(opts.asOf, "asOf");
+    return envelopeData<Shareholding>(await this.get("/v1/shareholding/latest", query));
+  }
+}
+
+function shareholdingQuery(o: ShareholdingLatestOptions): Query {
+  if (o.symbol !== undefined && o.isin !== undefined) throw new ValidationError("pass symbol or isin, not both");
+  const q: Query = {};
+  if (o.symbol !== undefined) q.symbol = normalizeSymbol(o.symbol);
+  if (o.isin !== undefined) {
+    const isin = String(o.isin).trim().toUpperCase();
+    if (!/^[A-Z0-9]{12}$/.test(isin)) throw new ValidationError(`isin must be 12 letters or digits, got ${JSON.stringify(o.isin)}`);
+    q.isin = isin;
+  }
+  if (o.quarterEndOnly !== undefined) q.quarter_end_only = o.quarterEndOnly ? "true" : "false";
+  if (o.limit !== undefined) {
+    if (!Number.isInteger(o.limit) || o.limit < 1 || o.limit > 2000) throw new ValidationError("limit must be an integer from 1 to 2000");
+    q.limit = o.limit;
+  }
+  if (o.offset !== undefined) {
+    if (!Number.isInteger(o.offset) || o.offset < 0 || o.offset > 100000) throw new ValidationError("offset must be an integer from 0 to 100000");
+    q.offset = o.offset;
+  }
+  return q;
 }
 
 function bulkName(name: string): string {

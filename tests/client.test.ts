@@ -264,3 +264,31 @@ describe("F&O stats and unusual", () => {
     expect(calls).toHaveLength(0);
   });
 });
+
+describe("shareholding", () => {
+  it("history and latest urls", async () => {
+    const row = { symbol: "INFY", period_end: "2026-06-30", is_quarter_end: true, promoter_pct: 14.6, is_revised: false };
+    const { c, calls } = client(Array.from({ length: 4 }, () => ({ body: { data: [row], meta: { count: 1 } } })));
+    expect((await c.shareholding({ symbol: "infy" }))[0]?.promoter_pct).toBe(14.6);
+    await c.shareholding({ isin: "ine009a01021", from: "2020-01-01", to: "2026-06-30", quarterEndOnly: true, limit: 2000, offset: 500 });
+    expect((await c.shareholdingLatest({ symbol: "INFY", asOf: "2026-10-01" }))[0]?.period_end).toBe("2026-06-30");
+    await c.shareholdingLatest({ quarterEndOnly: false });
+    expect(calls.map((x) => x.url)).toEqual([
+      "https://api.tejhq.dev/v1/shareholding?symbol=INFY",
+      "https://api.tejhq.dev/v1/shareholding?isin=INE009A01021&quarter_end_only=true&limit=2000&offset=500&from=2020-01-01&to=2026-06-30",
+      "https://api.tejhq.dev/v1/shareholding/latest?symbol=INFY&as_of=2026-10-01",
+      "https://api.tejhq.dev/v1/shareholding/latest?quarter_end_only=false",
+    ]);
+  });
+
+  it("validates before any request", async () => {
+    const { c, calls } = client([]);
+    await expect(c.shareholding({ symbol: "INFY", isin: "INE009A01021" })).rejects.toThrow(/not both/);
+    await expect(c.shareholding({ isin: "INE0" })).rejects.toThrow(/isin/);
+    await expect(c.shareholding({ limit: 2001 })).rejects.toThrow(/limit/);
+    await expect(c.shareholding({ offset: 100001 })).rejects.toThrow(/offset/);
+    await expect(c.shareholding({ from: "2026/01/01" })).rejects.toThrow();
+    await expect(c.shareholdingLatest({ asOf: "today" })).rejects.toThrow(/asOf/);
+    expect(calls).toHaveLength(0);
+  });
+});
