@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Client, ProRequiredError, TejError, ValidationError } from "../src/index.js";
+import { Client, PlanRequiredError, TejError, ValidationError } from "../src/index.js";
 import { mockFetch, noSleep } from "./helpers.js";
 
 const KEY = "tej_live_" + "a".repeat(32);
@@ -48,8 +48,8 @@ describe("bulk downloads", () => {
     expect((err as TejError).errorCode).toBe("link_expired");
   });
 
-  it("free key gets ProRequiredError", async () => {
+  it("free key gets PlanRequiredError", async () => {
     const { c } = client([{ status: 402, body: { error: "pro_required", message: "retail" } }]);
-    await expect(c.bulkLink("prices", { year: 2025 })).rejects.toBeInstanceOf(ProRequiredError);
+    await expect(c.bulkLink("prices", { year: 2025 })).rejects.toBeInstanceOf(PlanRequiredError);
   });
 });

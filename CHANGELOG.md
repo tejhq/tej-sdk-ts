@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.0
+
+- NSE quarterly results: `results({ symbol? | isin?, nature?, period?, from?, to?, asOf?, revisions?, limit?, offset? })`, `resultsEnvelope(...)`, `resultsLatest({ symbol?, isin?, nature?, asOf?, limit?, offset? })` and `resultsLatestEnvelope(...)`. The envelope methods return `meta`, so you can page on `truncated` and see `clipped` and `hint`. A Free key gets the latest reported period of one company, Retail the last 4 period ends and the whole market's latest, Quant full history, `asOf` and `revisions`. Values are as filed; `flags` marks suspicious ones.
+- `QuarterlyResult`, `ResultsOptions`, `ResultsLatestOptions`, `ResultsMeta`, `ResultNature`, `ResultPeriod`, `ResultFormat` types.
+- `PlanRequiredError` for HTTP 402. `ProRequiredError` is now a deprecated alias of the same class, so `instanceof` checks still work; the error's `name` is now `PlanRequiredError`. `errorCode` stays `pro_required`.
+- Docs: the paid plans are Retail and Quant. Pro is retired. Metrics, universe, batch, resolve and screener work on Retail too.
+
 ## 0.6.0
 
 - NSE shareholding pattern summaries since December 2015, Retail and Pro: `shareholding({ symbol?, isin?, from?, to?, quarterEndOnly?, limit?, offset? })` for history and `shareholdingLatest({ symbol?, isin?, asOf?, quarterEndOnly?, limit?, offset? })` for the newest period per stock, optionally as filed by `asOf`.

@@ -59,7 +59,7 @@ const symbols = ["RELIANCE", "TCS", "INFY", "HDFCBANK", "ICICIBANK"];
 const results = await Promise.all(symbols.map((s) => c.ohlcv(s, "nse")));
 ```
 
-OHLCV, snapshot, actions and status are limited to 5 requests per 10 seconds per IP, with or without a key. Without a key, the first three also share 500 calls a day per IP. The SDK retries 429s with backoff, but for more than a handful of symbols the Pro `batch` endpoint is one request instead of fifty.
+OHLCV, snapshot, actions and status are limited to 5 requests per 10 seconds per IP, with or without a key. Without a key, the first three also share 500 calls a day per IP. The SDK retries 429s with backoff, but for more than a handful of symbols the `batch` endpoint (Retail or Quant) is one request instead of fifty.
 
 ## Free key endpoints
 
@@ -85,10 +85,10 @@ const me = await c.me();
 console.log(me.usage_today); // { used: 12, limit: 1000, per_minute: 300 }
 ```
 
-## Pro endpoints
+## Retail and Quant endpoints
 
 ```ts
-const c = new Client({ apiKey: "tej_live_..." }); // a key on the Pro tier
+const c = new Client({ apiKey: "tej_live_..." }); // a key on the Retail or Quant tier
 
 // Derived metrics per day: returns, 52w high/low, average volume and turnover
 const m = await c.metrics("RELIANCE", "nse", { from: "2026-01-01" });
@@ -117,12 +117,12 @@ const { meta } = await c.screenerEnvelope({ date: "2019-03-15", universe: "liqui
 console.log(meta?.date, meta?.total); // day actually used, matches before paging
 ```
 
-## F&O (Retail and Pro)
+## F&O (Retail and Quant)
 
 NSE futures and options, end of day, one row per contract per day since 2010.
 
 ```ts
-const c = new Client({ apiKey: "tej_live_..." }); // Retail or Pro
+const c = new Client({ apiKey: "tej_live_..." }); // Retail or Quant
 
 // Option chain: latest day and nearest expiry by default
 const { data: chain, meta } = await c.foChainEnvelope("NIFTY");
@@ -142,7 +142,7 @@ await c.foStats("NIFTY", { from: "2026-11-01" });
 await c.foStats("RELIANCE", { from: "2026-01-01", expiry: "2026-11-24" });
 ```
 
-## Unusual activity (Retail and Pro)
+## Unusual activity (Retail and Quant)
 
 NSE stocks far outside their own previous 60 sessions on a day: volume, move, gap, delivery, fut_oi, high_52w, low_52w. Facts about the day, not forecasts.
 
@@ -155,7 +155,7 @@ await c.unusual({ date: "2026-11-09", signal: "fut_oi" });
 await c.unusualHistory("DIVISLAB", { from: "2015-01-01" }); // one stock's unusual days
 ```
 
-## Shareholding (Retail and Pro)
+## Shareholding (Retail and Quant)
 
 NSE shareholding pattern summaries since December 2015: promoter, public, depository receipt and employee trust percent per filing. Use `submitted_on` as the point-in-time date, not `period_end`. Only the latest revision of each filing is kept; `is_revised` flags it.
 
@@ -167,7 +167,43 @@ await c.shareholding({ from: "2026-04-01", to: "2026-06-30" }); // every stock, 
 await c.shareholdingLatest({ asOf: "2026-10-01" }); // newest pattern per stock filed by then
 ```
 
-## Disclosures (Retail and Pro)
+## Quarterly results
+
+Quarterly and half-yearly results filed with NSE, consolidated and standalone. Works with a free key; paid plans go deeper:
+
+| | Free | Retail (₹599 a month) | Quant (₹1,499 a month) |
+| --- | --- | --- | --- |
+| `results` | latest reported period | last 4 period ends | full history |
+| `asOf`, `revisions: true` | no | no | yes |
+| `resultsLatest` for the whole market | no | yes | yes, with `asOf` |
+
+Retail and Quant are for personal use.
+
+```ts
+const rows = await c.results({ symbol: "INFY", nature: "consolidated" });
+for (const r of rows) console.log(r.period_end, r.revenue_from_operations, r.profit_after_tax, r.basic_eps, r.flags);
+
+const { meta } = await c.resultsEnvelope({ symbol: "INFY" });
+console.log(meta?.history); // "latest", "last_4" or "full"
+if (meta?.clipped) console.log(meta.hint, meta.upgrade_url); // older rows exist outside your plan
+
+await c.resultsLatest({ symbol: "INFY" }); // newest period, one row per nature
+
+// Whole market, Retail or Quant: page until truncated is false
+const market: QuarterlyResult[] = []; // import type { QuarterlyResult } from "tejhq"
+for (let more = true; more; ) {
+  const page = await c.resultsLatestEnvelope({ limit: 2000, offset: market.length });
+  market.push(...page.data);
+  more = page.data.length > 0 && page.meta?.truncated === true;
+}
+
+await c.results({ symbol: "INFY", asOf: "2026-01-31" }); // as known that day, Quant
+await c.results({ symbol: "INFY", revisions: true }); // every filed version, Quant
+```
+
+Values are as filed. `flags` lists what looks suspicious in a row, such as `scale_suspect` or `eps_mismatch`, and nothing is corrected. Any number can be `null`. Amounts are full rupees, EPS and face value rupees per share, ratios fractions. Banks report `interest_earned` instead of `revenue_from_operations`. Use `broadcast_at` as the point-in-time date, not `period_end`. `period: "ytd"` or `"all"` adds year-to-date rows.
+
+## Disclosures (Retail and Quant)
 
 NSE bulk and block deals since 2010, SEBI PIT insider trades and SAST Regulation 29 disclosures since December 2015, promoter pledges since 2014. Newest first, at most 2000 rows a call (default 500). Without `symbol` the range is capped: 366 days for deals, 31 for the rest.
 
@@ -181,7 +217,7 @@ await c.sast({ from: "2026-12-01", to: "2026-12-18" });
 await c.pledges({ symbol: "ADANIPORTS", from: "2020-01-01" });
 ```
 
-## Index membership (Retail and Pro)
+## Index membership (Retail and Quant)
 
 NSE index constituents through time, from NSE Indices press releases and the constituent files NSE publishes. Names work in any case, with spaces, hyphens or underscores; `banknifty` and `finnifty` also work.
 
@@ -194,9 +230,9 @@ await c.indexMembership({ symbol: "ZOMATO" }); // every index a stock was in, fo
 await c.indexMembership({ isin: "INE002A01018" });
 ```
 
-## Bulk parquet downloads (Retail and Pro)
+## Bulk parquet downloads (Retail and Quant)
 
-Whole parquet files up to the latest session: prices, adjusted prices, delivery, metrics, corporate actions, symbol history, universe, F&O, Greeks, F&O stats, deals, insider trades, SAST, pledges, shareholding, index membership and unusual activity. Each link request is one call.
+Whole parquet files up to the latest session: prices, adjusted prices, delivery, metrics, corporate actions, symbol history, universe, F&O, Greeks, F&O stats, deals, insider trades, SAST, pledges, shareholding, index membership and unusual activity. Quarterly results (`results`) need Quant. Each link request is one call.
 
 ```ts
 import { createWriteStream } from "node:fs";
@@ -224,12 +260,12 @@ const { url } = await c.bulkLink("fo", { year: 2026 }); // works 15 minutes, no 
 | `c.delivery(symbol, exchange?, { from?, to? })` | `GET /v1/delivery/{exchange}/{symbol}` | free key | `DeliveryRow[]` |
 | `c.symbols(exchange, { symbol } \| { isin })` | `GET /v1/symbols/{exchange}` | free key | `SymbolInterval[]` |
 | `c.me()` | `GET /v1/me` | free key | `Me` |
-| `c.metrics(symbol, exchange, { from?, to? })` | `GET /v1/metrics/{exchange}/{symbol}` | pro | `MetricsRow[]` |
-| `c.universe(name = "liquid500", exchange = "nse", asOf?)` | `GET /v1/universe/{name}` | pro | `UniverseMember[]` |
-| `c.batch(symbols, exchange = "nse", { from?, to? })` | `GET /v1/batch` | pro | `Record<string, OHLCV[]>` |
-| `c.resolve(q, { exchange?, limit? })` | `GET /v1/resolve` | pro | `ResolveHit[]` |
-| `c.screener({ exchange?, date?, universe?, filters?, sort?, order?, limit?, offset? })` | `GET /v1/screener` | pro | `ScreenerRow[]` |
-| `c.screenerEnvelope(...)` | same, with `meta.total` and `meta.date` | pro | `Envelope<ScreenerRow[]>` |
+| `c.metrics(symbol, exchange, { from?, to? })` | `GET /v1/metrics/{exchange}/{symbol}` | retail | `MetricsRow[]` |
+| `c.universe(name = "liquid500", exchange = "nse", asOf?)` | `GET /v1/universe/{name}` | retail | `UniverseMember[]` |
+| `c.batch(symbols, exchange = "nse", { from?, to? })` | `GET /v1/batch` | retail | `Record<string, OHLCV[]>` |
+| `c.resolve(q, { exchange?, limit? })` | `GET /v1/resolve` | retail | `ResolveHit[]` |
+| `c.screener({ exchange?, date?, universe?, filters?, sort?, order?, limit?, offset? })` | `GET /v1/screener` | retail | `ScreenerRow[]` |
+| `c.screenerEnvelope(...)` | same, with `meta.total` and `meta.date` | retail | `Envelope<ScreenerRow[]>` |
 | `c.foChain(symbol, { date?, expiry? })` | `GET /v1/fo/chain/{symbol}` | retail | `FORow[]` |
 | `c.foChainEnvelope(symbol, { date?, expiry? })` | same, with `meta.date`, `meta.expiry`, `meta.underlying` | retail | `Envelope<FORow[]>` |
 | `c.foExpiries(symbol, date?)` | `GET /v1/fo/expiries/{symbol}` | retail | `FOExpiry[]` |
@@ -241,6 +277,10 @@ const { url } = await c.bulkLink("fo", { year: 2026 }); // works 15 minutes, no 
 | `c.unusualHistory(symbol, { from?, to?, signal? })` | `GET /v1/unusual/nse/{symbol}` | retail | `UnusualRow[]` |
 | `c.shareholding({ symbol?, isin?, from?, to?, quarterEndOnly?, limit?, offset? })` | `GET /v1/shareholding` | retail | `Shareholding[]` |
 | `c.shareholdingLatest({ symbol?, isin?, asOf?, quarterEndOnly?, limit?, offset? })` | `GET /v1/shareholding/latest` | retail | `Shareholding[]` |
+| `c.results({ symbol?, isin?, nature?, period?, from?, to?, asOf?, revisions?, limit?, offset? })` | `GET /v1/results` | free key, more on retail and quant | `QuarterlyResult[]` |
+| `c.resultsEnvelope(...)` | same, with `meta.history` and `meta.clipped` | free key, more on retail and quant | `Envelope<QuarterlyResult[]>` |
+| `c.resultsLatest({ symbol?, isin?, nature?, asOf?, limit?, offset? })` | `GET /v1/results/latest` | free key for one company, retail for all | `QuarterlyResult[]` |
+| `c.resultsLatestEnvelope(...)` | same, with `meta.truncated` and `meta.clipped` | free key for one company, retail for all | `Envelope<QuarterlyResult[]>` |
 | `c.deals({ symbol?, date?, from?, to?, type?, side?, client?, excludeProp?, limit? })` | `GET /v1/deals` | retail | `Deal[]` |
 | `c.insiderTrades({ symbol?, date?, from?, to?, category?, side?, mode?, limit? })` | `GET /v1/insider` | retail | `InsiderTrade[]` |
 | `c.sast({ symbol?, date?, from?, to?, limit? })` | `GET /v1/sast` | retail | `SastDisclosure[]` |
@@ -283,7 +323,7 @@ Every error extends `TejError` and carries `statusCode`, `errorCode` and `reques
 | `ValidationError` | Thrown locally before any request: bad exchange, symbol, date, or argument |
 | `BadRequestError` | HTTP 400, bad path or query parameter |
 | `AuthError` | HTTP 401, `key_required` when no key was sent to a gated endpoint, `invalid_key` when the key is malformed, unknown, or revoked |
-| `ProRequiredError` | HTTP 402, the key's tier is too low for this endpoint |
+| `PlanRequiredError` | HTTP 402, the key's plan is too low for this endpoint or option; Retail or Quant is needed. `ProRequiredError` is a deprecated alias |
 | `NotFoundError` | HTTP 404 |
 | `RateLimitError` | HTTP 429 after retries |
 | `ServerError` | HTTP 5xx after retries, or a malformed success body |
@@ -291,13 +331,13 @@ Every error extends `TejError` and carries `statusCode`, `errorCode` and `reques
 | `TejError` | Anything else |
 
 ```ts
-import { Client, AuthError, ProRequiredError } from "tejhq";
+import { Client, AuthError, PlanRequiredError } from "tejhq";
 
 try {
   await new Client().adjusted("RELIANCE", "nse");
 } catch (e) {
   if (e instanceof AuthError) console.log(e.errorCode);     // 'key_required'
-  if (e instanceof ProRequiredError) console.log(e.requestId);
+  if (e instanceof PlanRequiredError) console.log(e.requestId);
 }
 ```
 
@@ -318,17 +358,18 @@ try {
 - **BSE bhavcopy + corp actions**: 2024-07-08 to today, the SEBI CMTS cutover
 - **NSE delivery %**: 2010-01-04 to today, from the security-wise delivery position (MTO) file (free key)
 - **BSE delivery %**: 2024-07-08 to today, from the gross deliverables file (SCBSEALL) (free key)
-- **NSE F&O end of day**: 2010 to today, futures and options (Retail and Pro)
-- **NSE shareholding pattern**: December 2015 to today, per filing (Retail and Pro)
-- **NSE bulk and block deals**: 2010 to today; insider trades and SAST: December 2015 to today; pledges: 2014 to today (Retail and Pro)
-- **NSE index membership**: broad and sectoral NIFTY indices, start date per index from `indices()` (Retail and Pro)
+- **NSE F&O end of day**: 2010 to today, futures and options (Retail and Quant)
+- **NSE shareholding pattern**: December 2015 to today, per filing (Retail and Quant)
+- **NSE quarterly results**: as filed, every version kept (free key for the latest period, full history on Quant)
+- **NSE bulk and block deals**: 2010 to today; insider trades and SAST: December 2015 to today; pledges: 2014 to today (Retail and Quant)
+- **NSE index membership**: broad and sectoral NIFTY indices, start date per index from `indices()` (Retail and Quant)
 - **Cron refresh**: weekdays 18:30 IST, 21:30 IST retry
 
 Keyless endpoints are served at the Cloudflare edge from pre-rendered JSON, so most requests return in well under a second and repeat requests are cache hits. Keyed requests bypass the edge cache and carry `X-RateLimit-Limit-Day` and `X-RateLimit-Remaining-Day` headers: 1,000 a day and 300 a minute on a free key.
 
 ## License
 
-MIT. Use it, fork it, ship products on top of it.
+The SDK code is MIT: use it, fork it, ship it. The licence covers this code only, not the data the API returns. Data use is covered by the [data terms](https://tejhq.dev/data-terms).
 
 ## Links
 
