@@ -59,7 +59,7 @@ const symbols = ["RELIANCE", "TCS", "INFY", "HDFCBANK", "ICICIBANK"];
 const results = await Promise.all(symbols.map((s) => c.ohlcv(s, "nse")));
 ```
 
-OHLCV, snapshot, actions and status are limited to 5 requests per 10 seconds per IP, with or without a key. Without a key, the first three also share 500 calls a day per IP. The SDK retries 429s with backoff, but for more than a handful of symbols the `batch` endpoint (Retail or Quant) is one request instead of fifty.
+OHLCV, snapshot, actions and status are limited to 5 requests per 10 seconds per IP, with or without a key. Without a key, the first three also share 500 calls a day per IP. The SDK waits for `Retry-After` on a 429, at most 60 seconds per request, but for more than a handful of symbols the `batch` endpoint (Retail or Quant) is one request instead of fifty.
 
 ## Free key endpoints
 
@@ -163,7 +163,7 @@ NSE shareholding pattern summaries since December 2015: promoter, public, deposi
 const rows = await c.shareholding({ symbol: "INFY", quarterEndOnly: true }); // full history
 for (const r of rows) console.log(r.period_end, r.submitted_on, r.promoter_pct, r.public_pct);
 
-await c.shareholding({ from: "2026-04-01", to: "2026-06-30" }); // every stock, at most 184 days
+await c.shareholding({ from: "2026-04-01", to: "2026-06-30" }); // first 500 rows across all stocks, see Truncated results
 await c.shareholdingLatest({ asOf: "2026-10-01" }); // newest pattern per stock filed by then
 ```
 
@@ -203,6 +203,12 @@ await c.results({ symbol: "INFY", revisions: true }); // every filed version, Qu
 
 Values are as filed. `flags` lists what looks suspicious in a row, such as `scale_suspect` or `eps_mismatch`, and nothing is corrected. Any number can be `null`. Amounts are full rupees, EPS and face value rupees per share, ratios fractions. Banks report `interest_earned` instead of `revenue_from_operations`. Use `broadcast_at` as the point-in-time date, not `period_end`. `period: "ytd"` or `"all"` adds year-to-date rows.
 
+## Truncated results
+
+`shareholding`, `shareholdingLatest`, `results`, `resultsLatest`, `deals`, `insiderTrades`, `sast`, `pledges`, `indexChanges` and `indexMembership` return at most 500 rows unless you pass `limit` (up to 2000). `screener` returns 50 (up to 500). When more rows match than you got, the SDK calls `console.warn`, or your `onWarning`. It does not fetch further pages by itself, because each one is a call from your daily quota. There is no warning when you pass a smaller `limit` or an `offset`.
+
+Every one of these methods has an `Envelope` variant whose `meta.truncated` is the server's flag (`meta.total` for the screener). The shareholding and results methods take `offset`, so you can page as shown for `resultsLatestEnvelope` above. The others have no `offset`: raise `limit` or split the date range.
+
 ## Disclosures (Retail and Quant)
 
 NSE bulk and block deals since 2010, SEBI PIT insider trades and SAST Regulation 29 disclosures since December 2015, promoter pledges since 2014. Newest first, at most 2000 rows a call (default 500). Without `symbol` the range is capped: 366 days for deals, 31 for the rest.
@@ -235,17 +241,20 @@ await c.indexMembership({ isin: "INE002A01018" });
 Whole parquet files up to the latest session: prices, adjusted prices, delivery, metrics, corporate actions, symbol history, universe, F&O, Greeks, F&O stats, deals, insider trades, SAST, pledges, shareholding, index membership and unusual activity. Quarterly results (`results`) need Quant. Each link request is one call.
 
 ```ts
-import { createWriteStream } from "node:fs";
-import { Readable } from "node:stream";
-import { pipeline } from "node:stream/promises";
-
 await c.bulkDatasets(); // names, exchanges, first years
 
+// Node, Bun, Deno: saves ./prices_adjusted_nse_2025.parquet and returns the path
+await c.download("prices_adjusted", { year: 2025 });
+await c.download("fo", { year: 2026, dest: "data/" });
+
+// Anywhere: the streaming Response
 const res = await c.bulkFetch("prices_adjusted", { year: 2025 });
-await pipeline(Readable.fromWeb(res.body!), createWriteStream("prices_adjusted_nse_2025.parquet"));
+const bytes = await res.arrayBuffer();
 
 const { url } = await c.bulkLink("fo", { year: 2026 }); // works 15 minutes, no key
 ```
+
+`download` writes to a `.part` file beside the target and renames it only when every byte arrived. A download that is cut short is retried, then throws `NetworkError`; a file already at that path is left as it was. If a retry finds the 15-minute link expired, it asks for a new one, which is one more call. `bulkFetch` does not retry, but reading its body throws `NetworkError` when the file is cut short.
 
 ## API reference
 
@@ -292,7 +301,10 @@ const { url } = await c.bulkLink("fo", { year: 2026 }); // works 15 minutes, no 
 | `c.bulkDatasets()` | `GET /v1/bulk` | retail | `BulkDataset[]` |
 | `c.bulkLink(name, { exchange?, year? })` | `GET /v1/bulk/{name}` | retail | `BulkLink` |
 | `c.bulkFetch(name, { exchange?, year? })` | same, then fetches the file | retail | `Response` |
+| `c.download(name, { dest?, exchange?, year? })` | same, then saves the file (Node, Bun, Deno) | retail | `string` (path) |
 | `c.health()`, `c.ready()` | `GET /health`, `GET /ready` | keyless | `Record<string, unknown>` |
+
+Every method listed under [Truncated results](#truncated-results) has an `Envelope` variant that returns `{ data, meta }`.
 
 Symbols are uppercased and exchanges lowercased before the request. Dates must be `YYYY-MM-DD`. Every row type is exported, so `import type { OHLCV, MetricsRow } from "tejhq"` works.
 
@@ -305,7 +317,8 @@ const c = new Client({
   baseUrl: "https://api.tejhq.dev",   // override for self-hosted or staging
   apiKey: undefined,                   // tej_live_... from https://tejhq.dev/keys
   timeoutMs: 30_000,                   // per request, via AbortController
-  maxRetries: 3,                       // exponential backoff on 5xx/429/network
+  maxRetries: 3,                       // exponential backoff on 5xx/429/network; a 429 waits for Retry-After
+  onWarning: console.warn,             // called when a list result was truncated
   userAgentSuffix: "my-app/1.0",       // for attribution
   defaultHeaders: { "X-My-Header": "hi" },
   fetch: globalThis.fetch,             // inject your own, e.g. undici or a test stub
@@ -325,7 +338,7 @@ Every error extends `TejError` and carries `statusCode`, `errorCode` and `reques
 | `AuthError` | HTTP 401, `key_required` when no key was sent to a gated endpoint, `invalid_key` when the key is malformed, unknown, or revoked |
 | `PlanRequiredError` | HTTP 402, the key's plan is too low for this endpoint or option; Retail or Quant is needed. `ProRequiredError` is a deprecated alias |
 | `NotFoundError` | HTTP 404 |
-| `RateLimitError` | HTTP 429 after retries |
+| `RateLimitError` | HTTP 429 after retries. `errorCode` is `quota_exceeded` when the daily quota is used up, thrown at once without a retry. `retryAfter` is the server's wait in seconds |
 | `ServerError` | HTTP 5xx after retries, or a malformed success body |
 | `NetworkError` | DNS, connection, TLS, abort, or timeout after retries |
 | `TejError` | Anything else |
@@ -365,7 +378,7 @@ try {
 - **NSE index membership**: broad and sectoral NIFTY indices, start date per index from `indices()` (Retail and Quant)
 - **Cron refresh**: weekdays 18:30 IST, 21:30 IST retry
 
-Keyless endpoints are served at the Cloudflare edge from pre-rendered JSON, so most requests return in well under a second and repeat requests are cache hits. Keyed requests bypass the edge cache and carry `X-RateLimit-Limit-Day` and `X-RateLimit-Remaining-Day` headers: 1,000 a day and 300 a minute on a free key.
+Keyless endpoints are served at the Cloudflare edge from pre-rendered JSON, so most requests return in well under a second and repeat requests are cache hits. Keyed requests bypass the edge cache and carry `X-RateLimit-Limit-Day` and `X-RateLimit-Remaining-Day` headers: 1,000 a day and 300 a minute on a free key, shared by all keys of an account.
 
 ## License
 

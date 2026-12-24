@@ -2,6 +2,7 @@ export interface TejErrorOptions {
   statusCode?: number;
   errorCode?: string;
   requestId?: string;
+  retryAfter?: number;
   cause?: unknown;
 }
 
@@ -55,8 +56,19 @@ export type ProRequiredError = PlanRequiredError;
 /** HTTP 404: resource not found. */
 export class NotFoundError extends TejError {}
 
-/** HTTP 429: per-IP, per-minute or daily limit reached. */
-export class RateLimitError extends TejError {}
+/**
+ * HTTP 429: per-IP, per-minute or daily limit reached. Limits are shared by all
+ * keys of an account. `errorCode` is `quota_exceeded` when the daily quota is used up.
+ */
+export class RateLimitError extends TejError {
+  /** The server's wait in seconds, if it sent one. */
+  readonly retryAfter: number | undefined;
+
+  constructor(message: string, opts: TejErrorOptions = {}) {
+    super(message, opts);
+    this.retryAfter = opts.retryAfter;
+  }
+}
 
 /** HTTP 5xx: upstream failure after retries. */
 export class ServerError extends TejError {}

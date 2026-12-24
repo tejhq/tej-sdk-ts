@@ -8,13 +8,16 @@ import {
   isRecord,
   normalizeExchange,
   normalizeSymbol,
+  parseBody,
+  raiseForStatus,
   requestJson,
   validateDate,
   type FetchLike,
   type Query,
   type Sleep,
 } from "./http.js";
-import { ServerError, ValidationError, fromStatus } from "./errors.js";
+import { checkedResponse, destPath, downloadFile, fetchLink, nodeFs } from "./download.js";
+import { ServerError, ValidationError } from "./errors.js";
 import type {
   Action,
   AdjustedRow,
@@ -25,6 +28,7 @@ import type {
   DealsOptions,
   DeliveryRow,
   DateRange,
+  DownloadOptions,
   Envelope,
   FOChainMeta,
   FOContractOptions,
@@ -40,6 +44,7 @@ import type {
   IndexSummary,
   InsiderOptions,
   InsiderTrade,
+  ListMeta,
   Me,
   MetricsRow,
   OHLCV,
@@ -76,7 +81,7 @@ export interface ClientOptions {
   apiKey?: string;
   /** Per-request timeout. Default 30000. */
   timeoutMs?: number;
-  /** Retries on 429, 5xx and network errors with exponential backoff. Default 3. */
+  /** Retries on 429, 5xx and network errors with exponential backoff. A 429 waits for `Retry-After`. Default 3. */
   maxRetries?: number;
   /** Appended to the User-Agent for attribution. */
   userAgentSuffix?: string;
@@ -86,6 +91,8 @@ export interface ClientOptions {
   fetch?: FetchLike;
   /** Custom sleep between retries, for tests. */
   sleep?: Sleep;
+  /** Called when a list method returned fewer rows than match. Defaults to `console.warn`, once per message. */
+  onWarning?: (message: string) => void;
 }
 
 /**
@@ -104,6 +111,7 @@ export class Client {
   private readonly headers: Record<string, string>;
   private readonly fetchImpl: FetchLike;
   private readonly sleep: Sleep | undefined;
+  private readonly warn: (message: string) => void;
 
   constructor(opts: ClientOptions = {}) {
     this.baseUrl = opts.baseUrl ?? DEFAULT_BASE_URL;
@@ -117,6 +125,7 @@ export class Client {
     if (!f) throw new ValidationError("no fetch available: pass { fetch } or run on Node 18+ / a modern browser");
     this.fetchImpl = f;
     this.sleep = opts.sleep;
+    this.warn = opts.onWarning ?? warnOnce();
   }
 
   private async get(path: string, query?: Query): Promise<unknown> {
@@ -129,6 +138,21 @@ export class Client {
       ...(this.sleep ? { sleep: this.sleep } : {}),
     });
     return res.body;
+  }
+
+  /** Rows of a list reply. Warns when the server cut rows, unless the caller is paging or chose a smaller `limit`. */
+  private rows<T>(method: string, body: unknown, page: { limit?: number; offset?: number }, advice: string): T[] {
+    const rows = envelopeData<T>(body);
+    const meta = isRecord(body) && isRecord(body.meta) ? body.meta : {};
+    if (meta.truncated === true && page.offset === undefined && (page.limit === undefined || page.limit === 2000)) {
+      this.warn(`tejhq: ${method}() returned ${rows.length} rows but more match. ${advice} ${method}Envelope() has meta.truncated.`);
+    }
+    return rows;
+  }
+
+  private async listEnvelope<T>(path: string, query: Query): Promise<Envelope<T[]> & { meta?: ListMeta }> {
+    const body = await this.get(path, query);
+    return isRecord(body) ? (body as unknown as Envelope<T[]> & { meta?: ListMeta }) : { data: [] };
   }
 
   // ---- system probes -------------------------------------------------
@@ -257,7 +281,12 @@ export class Client {
    */
   async screener(opts: ScreenerOptions = {}): Promise<ScreenerRow[]> {
     const body = await this.get("/v1/screener", screenerQuery(opts));
-    return envelopeData<ScreenerRow>(body);
+    const rows = envelopeData<ScreenerRow>(body);
+    const total = isRecord(body) && isRecord(body.meta) ? body.meta.total : undefined;
+    if (typeof total === "number" && total > rows.length && !opts.offset && (opts.limit === undefined || opts.limit === 500)) {
+      this.warn(`tejhq: screener() returned ${rows.length} rows but ${total} match. Pass limit (max 500), and offset for the next page.`);
+    }
+    return rows;
   }
 
   /** `screener` with the `meta` block: `date` used, `total` matches before paging. */
@@ -371,31 +400,36 @@ export class Client {
 
   /**
    * Fetch one whole parquet file. Resolves to the streaming `Response` once
-   * headers arrive; read `arrayBuffer()` or pipe `body` to disk. Sends no key.
-   *
-   * ```ts
-   * const res = await c.bulkFetch("prices_adjusted", { year: 2025 });
-   * await pipeline(Readable.fromWeb(res.body!), createWriteStream("prices_adjusted_nse_2025.parquet"));
-   * ```
+   * headers arrive; read `arrayBuffer()` or `body`. Sends no key. Reading
+   * fails with `NetworkError` when the file is cut short. To save to disk use
+   * `download`, which never leaves a partial file behind.
    */
   async bulkFetch(name: string, opts: BulkOptions = {}): Promise<Response> {
     const link = await this.bulkLink(name, opts);
-    const res = await this.fetchImpl(link.url, { method: "GET", headers: { "User-Agent": USER_AGENT }, redirect: "follow" });
-    if (!res.ok) {
-      let code: string | undefined;
-      let message = `HTTP ${res.status}`;
-      try {
-        const b: unknown = await res.json();
-        if (isRecord(b)) {
-          if (typeof b.error === "string") code = b.error;
-          if (typeof b.message === "string") message = b.message;
-        }
-      } catch {
-        // non-JSON error body
-      }
-      throw fromStatus(res.status, message, code ? { errorCode: code } : {});
-    }
-    return res;
+    const res = await fetchLink(this.fetchImpl, link.url);
+    if (!res.ok) raiseForStatus(res.status, parseBody(await res.text(), res.status, undefined), undefined, res.headers);
+    return checkedResponse(res, link.bytes);
+  }
+
+  /**
+   * Save one whole parquet file and return its path. Node, Bun and Deno.
+   * Writes to a `.part` file beside it and renames only when every byte
+   * arrived, so an existing file survives a failed download. A retry asks for
+   * a new link, one more call, if the old one expired. Retail or Quant.
+   */
+  async download(name: string, opts: DownloadOptions = {}): Promise<string> {
+    const fs = await nodeFs();
+    const link = await this.bulkLink(name, opts);
+    const dataset = link.dataset ?? bulkName(name);
+    const file = link.file ?? `${dataset}.parquet`;
+    const path = await destPath(fs, opts.dest, file.startsWith(dataset) ? file : `${dataset}_${file}`);
+    await downloadFile(fs, link, path, {
+      fetch: this.fetchImpl,
+      maxRetries: this.maxRetries,
+      sleep: this.sleep,
+      refresh: () => this.bulkLink(name, opts),
+    });
+    return path;
   }
 
   /** One stock's unusual days over a range, back to 2010. Retail or Quant. */
@@ -416,7 +450,12 @@ export class Client {
    */
   async shareholding(opts: ShareholdingOptions = {}): Promise<Shareholding[]> {
     const query = { ...shareholdingQuery(opts), ...rangeQuery(opts) };
-    return envelopeData<Shareholding>(await this.get("/v1/shareholding", query));
+    return this.rows("shareholding", await this.get("/v1/shareholding", query), opts, PAGE_ADVICE);
+  }
+
+  /** `shareholding` with `meta`, including `truncated`. */
+  async shareholdingEnvelope(opts: ShareholdingOptions = {}): Promise<Envelope<Shareholding[]> & { meta?: ListMeta }> {
+    return this.listEnvelope("/v1/shareholding", { ...shareholdingQuery(opts), ...rangeQuery(opts) });
   }
 
   /**
@@ -424,9 +463,13 @@ export class Client {
    * before it count. Retail or Quant.
    */
   async shareholdingLatest(opts: ShareholdingLatestOptions = {}): Promise<Shareholding[]> {
-    const query = shareholdingQuery(opts);
-    if (opts.asOf !== undefined) query.as_of = validateDate(opts.asOf, "asOf");
-    return envelopeData<Shareholding>(await this.get("/v1/shareholding/latest", query));
+    const body = await this.get("/v1/shareholding/latest", shareholdingLatestQuery(opts));
+    return this.rows("shareholdingLatest", body, opts, PAGE_ADVICE);
+  }
+
+  /** `shareholdingLatest` with `meta`, including `truncated`. */
+  async shareholdingLatestEnvelope(opts: ShareholdingLatestOptions = {}): Promise<Envelope<Shareholding[]> & { meta?: ListMeta }> {
+    return this.listEnvelope("/v1/shareholding/latest", shareholdingLatestQuery(opts));
   }
 
   // ---- quarterly results (free key, more on Retail and Quant) --------
@@ -440,7 +483,7 @@ export class Client {
    * `resultsEnvelope` to see whether the plan cut rows.
    */
   async results(opts: ResultsOptions): Promise<QuarterlyResult[]> {
-    return envelopeData<QuarterlyResult>(await this.resultsEnvelope(opts));
+    return this.rows("results", await this.resultsEnvelope(opts), opts, PAGE_ADVICE);
   }
 
   /**
@@ -469,7 +512,7 @@ export class Client {
    * filed; `flags` marks suspicious ones, nothing is corrected.
    */
   async resultsLatest(opts: ResultsLatestOptions = {}): Promise<QuarterlyResult[]> {
-    return envelopeData<QuarterlyResult>(await this.resultsLatestEnvelope(opts));
+    return this.rows("resultsLatest", await this.resultsLatestEnvelope(opts), opts, PAGE_ADVICE);
   }
 
   /**
@@ -489,19 +532,12 @@ export class Client {
    * days; with it and no dates, the last 90 days. Retail or Quant.
    */
   async deals(opts: DealsOptions): Promise<Deal[]> {
-    if (opts.symbol === undefined && opts.date === undefined && opts.from === undefined && opts.to === undefined) {
-      throw new ValidationError("pass symbol, or date, or from and to");
-    }
-    const query = eventQuery(opts);
-    if (opts.type !== undefined) {
-      const t = String(opts.type).trim().toLowerCase();
-      if (t !== "bulk" && t !== "block") throw new ValidationError("type must be bulk or block");
-      query.type = t;
-    }
-    eventSide(opts.side, query);
-    eventText(opts.client, "client", query);
-    if (opts.excludeProp !== undefined) query.exclude_prop = opts.excludeProp ? "true" : "false";
-    return envelopeData<Deal>(await this.get("/v1/deals", query));
+    return this.rows("deals", await this.get("/v1/deals", dealsQuery(opts)), opts, EVENT_ADVICE);
+  }
+
+  /** `deals` with `meta`, including `truncated`. */
+  async dealsEnvelope(opts: DealsOptions): Promise<Envelope<Deal[]> & { meta?: ListMeta }> {
+    return this.listEnvelope("/v1/deals", dealsQuery(opts));
   }
 
   /**
@@ -510,21 +546,32 @@ export class Client {
    * default is the last 90 days; without, the last 7 and at most 31. Retail or Quant.
    */
   async insiderTrades(opts: InsiderOptions = {}): Promise<InsiderTrade[]> {
-    const query = eventQuery(opts);
-    eventText(opts.category, "category", query);
-    eventSide(opts.side, query);
-    eventText(opts.mode, "mode", query);
-    return envelopeData<InsiderTrade>(await this.get("/v1/insider", query));
+    return this.rows("insiderTrades", await this.get("/v1/insider", insiderQuery(opts)), opts, EVENT_ADVICE);
+  }
+
+  /** `insiderTrades` with `meta`, including `truncated`. */
+  async insiderTradesEnvelope(opts: InsiderOptions = {}): Promise<Envelope<InsiderTrade[]> & { meta?: ListMeta }> {
+    return this.listEnvelope("/v1/insider", insiderQuery(opts));
   }
 
   /** SAST Regulation 29 disclosures since December 2015. Same range rules as `insiderTrades`. Retail or Quant. */
   async sast(opts: SastOptions = {}): Promise<SastDisclosure[]> {
-    return envelopeData<SastDisclosure>(await this.get("/v1/sast", eventQuery(opts)));
+    return this.rows("sast", await this.get("/v1/sast", eventQuery(opts)), opts, EVENT_ADVICE);
+  }
+
+  /** `sast` with `meta`, including `truncated`. */
+  async sastEnvelope(opts: SastOptions = {}): Promise<Envelope<SastDisclosure[]> & { meta?: ListMeta }> {
+    return this.listEnvelope("/v1/sast", eventQuery(opts));
   }
 
   /** SAST Regulation 31 promoter pledge events since 2014. Same range rules as `insiderTrades`. Retail or Quant. */
   async pledges(opts: PledgesOptions = {}): Promise<PledgeEvent[]> {
-    return envelopeData<PledgeEvent>(await this.get("/v1/pledges", eventQuery(opts)));
+    return this.rows("pledges", await this.get("/v1/pledges", eventQuery(opts)), opts, EVENT_ADVICE);
+  }
+
+  /** `pledges` with `meta`, including `truncated`. */
+  async pledgesEnvelope(opts: PledgesOptions = {}): Promise<Envelope<PledgeEvent[]> & { meta?: ListMeta }> {
+    return this.listEnvelope("/v1/pledges", eventQuery(opts));
   }
 
   // ---- index membership (Retail and Quant) ---------------------------
@@ -549,21 +596,83 @@ export class Client {
    * 365 days before `to`) and `to` (default today), newest first. Retail or Quant.
    */
   async indexChanges(name: string, opts: IndexChangesOptions = {}): Promise<IndexChange[]> {
-    const query = rangeQuery(opts);
-    eventLimit(opts.limit, query);
-    return envelopeData<IndexChange>(await this.get(`/v1/index/${indexSlug(name)}/changes`, query));
+    const body = await this.get(`/v1/index/${indexSlug(name)}/changes`, indexChangesQuery(opts));
+    return this.rows("indexChanges", body, opts, EVENT_ADVICE);
+  }
+
+  /** `indexChanges` with `meta`, including `truncated`. */
+  async indexChangesEnvelope(name: string, opts: IndexChangesOptions = {}): Promise<Envelope<IndexChange[]> & { meta?: ListMeta }> {
+    return this.listEnvelope(`/v1/index/${indexSlug(name)}/changes`, indexChangesQuery(opts));
   }
 
   /** Every index a stock was in, and when, by `symbol` (former ones work) or `isin`. Retail or Quant. */
   async indexMembership(opts: IndexMembershipOptions): Promise<IndexSpan[]> {
-    if (opts.symbol !== undefined && opts.isin !== undefined) throw new ValidationError("pass symbol or isin, not both");
-    if (opts.symbol === undefined && opts.isin === undefined) throw new ValidationError("pass { symbol } or { isin }");
-    const query: Query = {};
-    if (opts.symbol !== undefined) query.symbol = normalizeSymbol(opts.symbol);
-    if (opts.isin !== undefined) query.isin = validIsin(opts.isin);
-    eventLimit(opts.limit, query);
-    return envelopeData<IndexSpan>(await this.get("/v1/index/membership", query));
+    const body = await this.get("/v1/index/membership", indexMembershipQuery(opts));
+    return this.rows("indexMembership", body, opts, "Raise limit (max 2000).");
   }
+
+  /** `indexMembership` with `meta`, including `truncated`. */
+  async indexMembershipEnvelope(opts: IndexMembershipOptions): Promise<Envelope<IndexSpan[]> & { meta?: ListMeta }> {
+    return this.listEnvelope("/v1/index/membership", indexMembershipQuery(opts));
+  }
+}
+
+const PAGE_ADVICE = "Pass limit: 2000 and raise offset by the rows received.";
+const EVENT_ADVICE = "Raise limit (max 2000) or split the range with from and to.";
+
+function warnOnce(): (message: string) => void {
+  const seen = new Set<string>();
+  return (message) => {
+    if (seen.has(message)) return;
+    seen.add(message);
+    console.warn(message);
+  };
+}
+
+function dealsQuery(o: DealsOptions): Query {
+  if (o.symbol === undefined && o.date === undefined && o.from === undefined && o.to === undefined) {
+    throw new ValidationError("pass symbol, or date, or from and to");
+  }
+  const q = eventQuery(o);
+  if (o.type !== undefined) {
+    const t = String(o.type).trim().toLowerCase();
+    if (t !== "bulk" && t !== "block") throw new ValidationError("type must be bulk or block");
+    q.type = t;
+  }
+  eventSide(o.side, q);
+  eventText(o.client, "client", q);
+  if (o.excludeProp !== undefined) q.exclude_prop = o.excludeProp ? "true" : "false";
+  return q;
+}
+
+function insiderQuery(o: InsiderOptions): Query {
+  const q = eventQuery(o);
+  eventText(o.category, "category", q);
+  eventSide(o.side, q);
+  eventText(o.mode, "mode", q);
+  return q;
+}
+
+function shareholdingLatestQuery(o: ShareholdingLatestOptions): Query {
+  const q = shareholdingQuery(o);
+  if (o.asOf !== undefined) q.as_of = validateDate(o.asOf, "asOf");
+  return q;
+}
+
+function indexChangesQuery(o: IndexChangesOptions): Query {
+  const q = rangeQuery(o);
+  eventLimit(o.limit, q);
+  return q;
+}
+
+function indexMembershipQuery(o: IndexMembershipOptions): Query {
+  if (o.symbol !== undefined && o.isin !== undefined) throw new ValidationError("pass symbol or isin, not both");
+  if (o.symbol === undefined && o.isin === undefined) throw new ValidationError("pass { symbol } or { isin }");
+  const q: Query = {};
+  if (o.symbol !== undefined) q.symbol = normalizeSymbol(o.symbol);
+  if (o.isin !== undefined) q.isin = validIsin(o.isin);
+  eventLimit(o.limit, q);
+  return q;
 }
 
 function eventQuery(o: SastOptions): Query {
