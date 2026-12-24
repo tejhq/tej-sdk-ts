@@ -347,6 +347,11 @@ export interface BulkOptions {
   year?: number;
 }
 
+export interface DownloadOptions extends BulkOptions {
+  /** File path, or a directory (existing, or ending in `/`). Default: `<dataset>_<file>` in the current directory. */
+  dest?: string;
+}
+
 export interface BulkLink {
   /** Works for 15 minutes and needs no key. */
   url: string;
@@ -490,6 +495,15 @@ export interface ResultsOptions extends ResultsLatestOptions {
   to?: string;
   /** Every filed version, not only the newest per period. Needs Quant. */
   revisions?: boolean;
+}
+
+export interface ListMeta {
+  count: number;
+  limit?: number;
+  offset?: number;
+  /** True when more rows match than were returned. */
+  truncated?: boolean;
+  hint?: string;
 }
 
 export interface ResultsMeta {

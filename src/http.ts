@@ -6,6 +6,9 @@ export const DEFAULT_TIMEOUT_MS = 30_000;
 export const DEFAULT_MAX_RETRIES = 3;
 export const USER_AGENT = `tej-sdk-ts/${VERSION}`;
 
+/** Most seconds spent on `Retry-After` in one call. */
+export const MAX_RATE_LIMIT_WAIT = 60;
+
 const RETRYABLE = new Set([429, 500, 502, 503, 504]);
 const SYMBOL_RE = /^[A-Za-z0-9][A-Za-z0-9\-&]{0,29}$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -53,7 +56,31 @@ export function backoffMs(attempt: number, baseMs = 400, capMs = 4000): number {
   return expo / 2 + Math.random() * (expo / 2);
 }
 
-const defaultSleep: Sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function retryAfter(headers: Headers): number | undefined {
+  const v = headers.get("retry-after")?.trim() ?? "";
+  return /^\d{1,9}$/.test(v) ? Number(v) : undefined;
+}
+
+function isDailyQuota(body: unknown, headers: Headers): boolean {
+  if (isRecord(body) && body.error === "quota_exceeded") return true;
+  return headers.get("x-ratelimit-remaining-day")?.trim() === "0";
+}
+
+/**
+ * Milliseconds to wait before retrying this response, or undefined to throw it
+ * now. `waitedMs` is the time already spent on rate limits in this call.
+ */
+export function retryDelayMs(status: number, body: unknown, headers: Headers, attempt: number, waitedMs: number): number | undefined {
+  if (!RETRYABLE.has(status)) return undefined;
+  const delay = backoffMs(attempt);
+  if (status !== 429) return delay;
+  if (isDailyQuota(body, headers)) return undefined;
+  const after = retryAfter(headers);
+  if (after === undefined) return delay;
+  return waitedMs / 1000 + after <= MAX_RATE_LIMIT_WAIT ? after * 1000 + delay : undefined;
+}
+
+export const defaultSleep: Sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export interface RequestOptions {
   fetch: FetchLike;
@@ -69,11 +96,15 @@ export interface JsonResponse {
   headers: Headers;
 }
 
-/** One GET with retry and backoff on 429, 5xx and transport failure. */
+/**
+ * One GET with retry and backoff on 429, 5xx and transport failure. A 429
+ * waits for `Retry-After`; a used up daily quota throws at once.
+ */
 export async function requestJson(url: string, opts: RequestOptions): Promise<JsonResponse> {
   const sleep = opts.sleep ?? defaultSleep;
   const headers: Record<string, string> = { Accept: "application/json", "User-Agent": USER_AGENT, ...opts.headers };
   let lastErr: unknown;
+  let waitedMs = 0;
 
   for (let attempt = 0; attempt <= opts.maxRetries; attempt++) {
     const ac = new AbortController();
@@ -100,17 +131,19 @@ export async function requestJson(url: string, opts: RequestOptions): Promise<Js
     const raw = await resp.text();
     const body = parseBody(raw, resp.status, requestId);
 
-    if (RETRYABLE.has(resp.status) && attempt < opts.maxRetries) {
-      await sleep(backoffMs(attempt));
+    const delay = retryDelayMs(resp.status, body, resp.headers, attempt, waitedMs);
+    if (delay !== undefined && attempt < opts.maxRetries) {
+      if (resp.status === 429) waitedMs += delay;
+      await sleep(delay);
       continue;
     }
-    raiseForStatus(resp.status, body, requestId);
+    raiseForStatus(resp.status, body, requestId, resp.headers);
     return { status: resp.status, body, headers: resp.headers };
   }
   throw new NetworkError(`request to ${url} failed after ${opts.maxRetries} retries: ${String(lastErr)}`, { cause: lastErr });
 }
 
-function parseBody(raw: string, status: number, requestId: string | undefined): unknown {
+export function parseBody(raw: string, status: number, requestId: string | undefined): unknown {
   if (!raw) return null;
   try {
     return JSON.parse(raw);
@@ -122,7 +155,7 @@ function parseBody(raw: string, status: number, requestId: string | undefined): 
   }
 }
 
-function raiseForStatus(status: number, body: unknown, requestId: string | undefined): void {
+export function raiseForStatus(status: number, body: unknown, requestId: string | undefined, headers: Headers): void {
   if (status >= 200 && status < 300) return;
   let errorCode: string | undefined;
   let message = `HTTP ${status}`;
@@ -131,7 +164,13 @@ function raiseForStatus(status: number, body: unknown, requestId: string | undef
     if (typeof body.message === "string" && body.message) message = body.message;
     else if (errorCode) message = errorCode;
   }
-  throw fromStatus(status, message, { ...(errorCode ? { errorCode } : {}), ...(requestId ? { requestId } : {}) });
+  const after = status === 429 ? retryAfter(headers) : undefined;
+  if (after !== undefined && message === `HTTP ${status}`) message += `: rate limited, retry after ${after} seconds`;
+  throw fromStatus(status, message, {
+    ...(errorCode ? { errorCode } : {}),
+    ...(requestId ? { requestId } : {}),
+    ...(after !== undefined ? { retryAfter: after } : {}),
+  });
 }
 
 export function isRecord(v: unknown): v is Record<string, unknown> {

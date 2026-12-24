@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.1
+
+- Fixed: reading the body of `bulkFetch` now throws `NetworkError` when the file is cut short, on every runtime.
+- `download(name, { dest?, exchange?, year? })` for Node, Bun and Deno: saves a bulk file through a `.part` file and renames it only when complete, retries, and leaves a file already at that path untouched on failure. A retry gets a new link when the old one has expired. The README example that piped `bulkFetch` straight to the target could leave a partial file there.
+- Fixed: a 429 now waits for the server's `Retry-After`, at most 60 seconds per request, within `maxRetries`. When the daily quota is used up `RateLimitError` is thrown at once with the server's message. `RateLimitError.retryAfter` is new.
+- List methods and `screener` now warn when more rows match than were returned, through `console.warn` or the new `onWarning` client option. No warning when you pass a smaller `limit` or an `offset`.
+- `shareholdingEnvelope`, `shareholdingLatestEnvelope`, `dealsEnvelope`, `insiderTradesEnvelope`, `sastEnvelope`, `pledgesEnvelope`, `indexChangesEnvelope` and `indexMembershipEnvelope`, with `meta.truncated`.
+- `ListMeta` and `DownloadOptions` types.
+
 ## 0.7.0
 
 - NSE quarterly results: `results({ symbol? | isin?, nature?, period?, from?, to?, asOf?, revisions?, limit?, offset? })`, `resultsEnvelope(...)`, `resultsLatest({ symbol?, isin?, nature?, asOf?, limit?, offset? })` and `resultsLatestEnvelope(...)`. The envelope methods return `meta`, so you can page on `truncated` and see `clipped` and `hint`. A Free key gets the latest reported period of one company, Retail the last 4 period ends and the whole market's latest, Quant full history, `asOf` and `revisions`. Values are as filed; `flags` marks suspicious ones.
