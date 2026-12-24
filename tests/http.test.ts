@@ -5,7 +5,7 @@ import {
   Client,
   NetworkError,
   NotFoundError,
-  ProRequiredError,
+  PlanRequiredError,
   RateLimitError,
   ServerError,
   TejError,
@@ -22,7 +22,7 @@ describe("error mapping", () => {
   const cases: [number, unknown, string][] = [
     [400, BadRequestError, "invalid_date"],
     [401, AuthError, "key_required"],
-    [402, ProRequiredError, "pro_required"],
+    [402, PlanRequiredError, "pro_required"],
     [404, NotFoundError, "not_found"],
   ];
   for (const [status, cls, code] of cases) {

@@ -45,7 +45,11 @@ import type {
   OHLCV,
   PledgeEvent,
   PledgesOptions,
+  QuarterlyResult,
   ResolveHit,
+  ResultsLatestOptions,
+  ResultsMeta,
+  ResultsOptions,
   SastDisclosure,
   SastOptions,
   ScreenerMeta,
@@ -202,9 +206,9 @@ export class Client {
     return (isRecord(body) ? body : {}) as unknown as Me;
   }
 
-  // ---- pro -----------------------------------------------------------
+  // ---- retail --------------------------------------------------------
 
-  /** Per-day derived metrics on adjusted close. Needs a Pro key. */
+  /** Per-day derived metrics on adjusted close. Needs a Retail or Quant key. */
   async metrics(symbol: string, exchange: string, range: DateRange = {}): Promise<MetricsRow[]> {
     const body = await this.get(`/v1/metrics/${normalizeExchange(exchange)}/${normalizeSymbol(symbol)}`, rangeQuery(range));
     return envelopeData<MetricsRow>(body);
@@ -212,7 +216,7 @@ export class Client {
 
   /**
    * Point-in-time liquidity universe at the latest monthly rebalance on or
-   * before `asOf` (default today). Needs a Pro key.
+   * before `asOf` (default today). Needs a Retail or Quant key.
    */
   async universe(name: UniverseName = "liquid500", exchange = "nse", asOf?: string): Promise<UniverseMember[]> {
     const n = String(name).trim().toLowerCase();
@@ -225,7 +229,7 @@ export class Client {
     return envelopeData<UniverseMember>(body);
   }
 
-  /** OHLCV for up to 50 symbols in one request, keyed by symbol. Needs a Pro key. */
+  /** OHLCV for up to 50 symbols in one request, keyed by symbol. Needs a Retail or Quant key. */
   async batch(symbols: Iterable<string>, exchange = "nse", range: DateRange = {}): Promise<Record<string, OHLCV[]>> {
     const syms = Array.from(symbols, normalizeSymbol);
     if (syms.length === 0) throw new ValidationError("symbols must not be empty");
@@ -236,7 +240,7 @@ export class Client {
     return isRecord(data) ? (data as Record<string, OHLCV[]>) : {};
   }
 
-  /** Resolve free text to symbols, best match first. Needs a Pro key. */
+  /** Resolve free text to symbols, best match first. Needs a Retail or Quant key. */
   async resolve(q: string, opts: { exchange?: string; limit?: number } = {}): Promise<ResolveHit[]> {
     const text = q.trim();
     if (text.length < 2 || text.length > 80) throw new ValidationError("q must be 2 to 80 characters");
@@ -249,7 +253,7 @@ export class Client {
 
   /**
    * Screen the whole market on one trading day by derived metrics. Needs a
-   * Pro key. Use `screenerEnvelope` for `meta.total` and the day used.
+   * Retail or Quant key. Use `screenerEnvelope` for `meta.total` and the day used.
    */
   async screener(opts: ScreenerOptions = {}): Promise<ScreenerRow[]> {
     const body = await this.get("/v1/screener", screenerQuery(opts));
@@ -262,10 +266,10 @@ export class Client {
     return isRecord(body) ? (body as unknown as Envelope<ScreenerRow[]> & { meta?: ScreenerMeta }) : { data: [] };
   }
 
-  // ---- F&O (Retail and Pro) ------------------------------------------
+  // ---- F&O (Retail and Quant) ----------------------------------------
 
   /**
-   * NSE option chain for one expiry on one day. Needs a Retail or Pro key.
+   * NSE option chain for one expiry on one day. Needs a Retail or Quant key.
    * Defaults to the latest F&O day on or before `date` and the nearest
    * option expiry. Use `foChainEnvelope` for the resolved date, expiry and underlying.
    */
@@ -282,21 +286,21 @@ export class Client {
     return isRecord(body) ? (body as unknown as Envelope<FORow[]> & { meta?: FOChainMeta }) : { data: [] };
   }
 
-  /** Expiries traded for `symbol` on a day, per instrument. Retail or Pro. */
+  /** Expiries traded for `symbol` on a day, per instrument. Retail or Quant. */
   async foExpiries(symbol: string, date?: string): Promise<FOExpiry[]> {
     const query: Query = date === undefined ? {} : { date: validateDate(date, "date") };
     const body = await this.get(`/v1/fo/expiries/${normalizeSymbol(symbol)}`, query);
     return envelopeData<FOExpiry>(body);
   }
 
-  /** Every futures expiry of `symbol` per day. Same range semantics as `ohlcv`. Retail or Pro. */
+  /** Every futures expiry of `symbol` per day. Same range semantics as `ohlcv`. Retail or Quant. */
   async foFutures(symbol: string, range: DateRange = {}): Promise<FORow[]> {
     const body = await this.get(`/v1/fo/futures/${normalizeSymbol(symbol)}`, rangeQuery(range));
     return envelopeData<FORow>(body);
   }
 
   /**
-   * One contract's daily history. Retail or Pro. With `strike` and
+   * One contract's daily history. Retail or Quant. With `strike` and
    * `optionType` it is that option; without both, the future for `expiry`.
    * `to` defaults to the expiry, `from` to six months before `to`.
    */
@@ -317,7 +321,7 @@ export class Client {
     return envelopeData<FORow>(body);
   }
 
-  /** Daily F&O stats per expiry: PCR, max pain, buildup, basis, rollover. Same range semantics as `ohlcv`. Retail or Pro. */
+  /** Daily F&O stats per expiry: PCR, max pain, buildup, basis, rollover. Same range semantics as `ohlcv`. Retail or Quant. */
   async foStats(symbol: string, opts: FOStatsOptions = {}): Promise<FOStatsRow[]> {
     const query = rangeQuery(opts);
     if (opts.expiry !== undefined) query.expiry = validateDate(opts.expiry, "expiry");
@@ -325,7 +329,7 @@ export class Client {
     return envelopeData<FOStatsRow>(body);
   }
 
-  // ---- unusual activity (Retail and Pro) -----------------------------
+  // ---- unusual activity (Retail and Quant) ---------------------------
 
   /**
    * NSE stocks far outside their own normal on one day, strongest first.
@@ -345,15 +349,15 @@ export class Client {
     return isRecord(body) ? (body as unknown as Envelope<UnusualRow[]> & { meta?: UnusualMeta }) : { data: [] };
   }
 
-  // ---- bulk parquet downloads (Retail and Pro) ----------------------
+  // ---- bulk parquet downloads (Retail and Quant) --------------------
 
-  /** Datasets you can download whole, with exchanges and first years. Retail or Pro. */
+  /** Datasets you can download whole, with exchanges and first years. Retail or Quant. */
   async bulkDatasets(): Promise<BulkDataset[]> {
     return envelopeData<BulkDataset>(await this.get("/v1/bulk"));
   }
 
   /**
-   * A 15-minute link to one whole parquet file, up to the latest session. Retail or Pro.
+   * A 15-minute link to one whole parquet file, up to the latest session. Retail or Quant.
    * Sets split by year need `year`. The link needs no key. One call.
    */
   async bulkLink(name: string, opts: BulkOptions = {}): Promise<BulkLink> {
@@ -394,7 +398,7 @@ export class Client {
     return res;
   }
 
-  /** One stock's unusual days over a range, back to 2010. Retail or Pro. */
+  /** One stock's unusual days over a range, back to 2010. Retail or Quant. */
   async unusualHistory(symbol: string, opts: UnusualHistoryOptions = {}): Promise<UnusualRow[]> {
     const ex = unusualExchange(opts.exchange);
     const query = rangeQuery(opts);
@@ -403,12 +407,12 @@ export class Client {
     return envelopeData<UnusualRow>(body);
   }
 
-  // ---- shareholding (Retail and Pro) ---------------------------------
+  // ---- shareholding (Retail and Quant) -------------------------------
 
   /**
    * NSE shareholding pattern summaries since December 2015, by symbol then
    * `period_end`. `from` and `to` match `period_end`. With `symbol` or `isin`
-   * the default is all history; without, at most 184 days. Retail or Pro.
+   * the default is all history; without, at most 184 days. Retail or Quant.
    */
   async shareholding(opts: ShareholdingOptions = {}): Promise<Shareholding[]> {
     const query = { ...shareholdingQuery(opts), ...rangeQuery(opts) };
@@ -417,7 +421,7 @@ export class Client {
 
   /**
    * Newest `period_end` per symbol. With `asOf` only filings submitted on or
-   * before it count. Retail or Pro.
+   * before it count. Retail or Quant.
    */
   async shareholdingLatest(opts: ShareholdingLatestOptions = {}): Promise<Shareholding[]> {
     const query = shareholdingQuery(opts);
@@ -425,12 +429,64 @@ export class Client {
     return envelopeData<Shareholding>(await this.get("/v1/shareholding/latest", query));
   }
 
-  // ---- disclosures (Retail and Pro) ----------------------------------
+  // ---- quarterly results (free key, more on Retail and Quant) --------
+
+  /**
+   * Results one company filed with NSE, newest period first. Needs a free
+   * key and exactly one of `symbol` or `isin`. A Free key gets the latest
+   * reported period per nature, Retail the last 4 period ends, Quant
+   * everything. `asOf` and `revisions` need Quant. Values are as filed;
+   * `flags` marks suspicious ones, nothing is corrected. Use
+   * `resultsEnvelope` to see whether the plan cut rows.
+   */
+  async results(opts: ResultsOptions): Promise<QuarterlyResult[]> {
+    return envelopeData<QuarterlyResult>(await this.resultsEnvelope(opts));
+  }
+
+  /**
+   * `results` with `meta`: `plan`, `history` and `truncated`, plus `clipped`,
+   * `hint` and `upgrade_url` when older rows exist outside the plan.
+   */
+  async resultsEnvelope(opts: ResultsOptions): Promise<Envelope<QuarterlyResult[]> & { meta?: ResultsMeta }> {
+    if (opts.symbol === undefined && opts.isin === undefined) {
+      throw new ValidationError("pass { symbol } or { isin }; resultsLatest covers the whole market");
+    }
+    const query: Query = { ...resultsQuery(opts), ...rangeQuery(opts) };
+    if (opts.period !== undefined) {
+      const p = String(opts.period).trim().toLowerCase();
+      if (p !== "reporting" && p !== "ytd" && p !== "all") throw new ValidationError("period must be reporting, ytd or all");
+      query.period = p;
+    }
+    if (opts.revisions) query.revisions = "true";
+    const body = await this.get("/v1/results", query);
+    return isRecord(body) ? (body as unknown as Envelope<QuarterlyResult[]> & { meta?: ResultsMeta }) : { data: [] };
+  }
+
+  /**
+   * Newest reporting period per company and nature, by symbol. Needs a free
+   * key. A Free key must pass `symbol` or `isin`; without either it covers
+   * the whole market, on Retail or Quant. `asOf` needs Quant. Values are as
+   * filed; `flags` marks suspicious ones, nothing is corrected.
+   */
+  async resultsLatest(opts: ResultsLatestOptions = {}): Promise<QuarterlyResult[]> {
+    return envelopeData<QuarterlyResult>(await this.resultsLatestEnvelope(opts));
+  }
+
+  /**
+   * `resultsLatest` with `meta`, same keys as `resultsEnvelope`. To page the
+   * whole market, raise `offset` by the rows received while `meta.truncated`.
+   */
+  async resultsLatestEnvelope(opts: ResultsLatestOptions = {}): Promise<Envelope<QuarterlyResult[]> & { meta?: ResultsMeta }> {
+    const body = await this.get("/v1/results/latest", resultsQuery(opts));
+    return isRecord(body) ? (body as unknown as Envelope<QuarterlyResult[]> & { meta?: ResultsMeta }) : { data: [] };
+  }
+
+  // ---- disclosures (Retail and Quant) --------------------------------
 
   /**
    * NSE bulk and block deals since 2010, newest first. Pass `symbol`, or
    * `date`, or `from` and `to`. Without `symbol` the range is at most 366
-   * days; with it and no dates, the last 90 days. Retail or Pro.
+   * days; with it and no dates, the last 90 days. Retail or Quant.
    */
   async deals(opts: DealsOptions): Promise<Deal[]> {
     if (opts.symbol === undefined && opts.date === undefined && opts.from === undefined && opts.to === undefined) {
@@ -451,7 +507,7 @@ export class Client {
   /**
    * SEBI PIT Regulation 7 insider trades since December 2015, newest
    * broadcast first. `from` and `to` match `broadcast_at`. With `symbol` the
-   * default is the last 90 days; without, the last 7 and at most 31. Retail or Pro.
+   * default is the last 90 days; without, the last 7 and at most 31. Retail or Quant.
    */
   async insiderTrades(opts: InsiderOptions = {}): Promise<InsiderTrade[]> {
     const query = eventQuery(opts);
@@ -461,26 +517,26 @@ export class Client {
     return envelopeData<InsiderTrade>(await this.get("/v1/insider", query));
   }
 
-  /** SAST Regulation 29 disclosures since December 2015. Same range rules as `insiderTrades`. Retail or Pro. */
+  /** SAST Regulation 29 disclosures since December 2015. Same range rules as `insiderTrades`. Retail or Quant. */
   async sast(opts: SastOptions = {}): Promise<SastDisclosure[]> {
     return envelopeData<SastDisclosure>(await this.get("/v1/sast", eventQuery(opts)));
   }
 
-  /** SAST Regulation 31 promoter pledge events since 2014. Same range rules as `insiderTrades`. Retail or Pro. */
+  /** SAST Regulation 31 promoter pledge events since 2014. Same range rules as `insiderTrades`. Retail or Quant. */
   async pledges(opts: PledgesOptions = {}): Promise<PledgeEvent[]> {
     return envelopeData<PledgeEvent>(await this.get("/v1/pledges", eventQuery(opts)));
   }
 
-  // ---- index membership (Retail and Pro) -----------------------------
+  // ---- index membership (Retail and Quant) ---------------------------
 
-  /** NSE indices with membership history: size today, `history_from`, validation totals. Retail or Pro. */
+  /** NSE indices with membership history: size today, `history_from`, validation totals. Retail or Quant. */
   async indices(): Promise<IndexSummary[]> {
     return envelopeData<IndexSummary>(await this.get("/v1/index"));
   }
 
   /**
    * Members of one index on `date` (default today). `name` in any case, with
-   * spaces, hyphens or underscores: `NIFTY 50`, `nifty-next-50`, `banknifty`. Retail or Pro.
+   * spaces, hyphens or underscores: `NIFTY 50`, `nifty-next-50`, `banknifty`. Retail or Quant.
    */
   async indexMembers(name: string, opts: { date?: string } = {}): Promise<IndexMember[]> {
     const query: Query = {};
@@ -490,7 +546,7 @@ export class Client {
 
   /**
    * Inclusions and exclusions of one index effective between `from` (default
-   * 365 days before `to`) and `to` (default today), newest first. Retail or Pro.
+   * 365 days before `to`) and `to` (default today), newest first. Retail or Quant.
    */
   async indexChanges(name: string, opts: IndexChangesOptions = {}): Promise<IndexChange[]> {
     const query = rangeQuery(opts);
@@ -498,7 +554,7 @@ export class Client {
     return envelopeData<IndexChange>(await this.get(`/v1/index/${indexSlug(name)}/changes`, query));
   }
 
-  /** Every index a stock was in, and when, by `symbol` (former ones work) or `isin`. Retail or Pro. */
+  /** Every index a stock was in, and when, by `symbol` (former ones work) or `isin`. Retail or Quant. */
   async indexMembership(opts: IndexMembershipOptions): Promise<IndexSpan[]> {
     if (opts.symbol !== undefined && opts.isin !== undefined) throw new ValidationError("pass symbol or isin, not both");
     if (opts.symbol === undefined && opts.isin === undefined) throw new ValidationError("pass { symbol } or { isin }");
@@ -562,14 +618,30 @@ function shareholdingQuery(o: ShareholdingLatestOptions): Query {
   if (o.symbol !== undefined) q.symbol = normalizeSymbol(o.symbol);
   if (o.isin !== undefined) q.isin = validIsin(o.isin);
   if (o.quarterEndOnly !== undefined) q.quarter_end_only = o.quarterEndOnly ? "true" : "false";
-  if (o.limit !== undefined) {
-    if (!Number.isInteger(o.limit) || o.limit < 1 || o.limit > 2000) throw new ValidationError("limit must be an integer from 1 to 2000");
-    q.limit = o.limit;
-  }
+  pageQuery(o, q);
+  return q;
+}
+
+function pageQuery(o: { limit?: number; offset?: number }, q: Query): void {
+  eventLimit(o.limit, q);
   if (o.offset !== undefined) {
     if (!Number.isInteger(o.offset) || o.offset < 0 || o.offset > 100000) throw new ValidationError("offset must be an integer from 0 to 100000");
     q.offset = o.offset;
   }
+}
+
+function resultsQuery(o: ResultsLatestOptions): Query {
+  if (o.symbol !== undefined && o.isin !== undefined) throw new ValidationError("pass symbol or isin, not both");
+  const q: Query = {};
+  if (o.symbol !== undefined) q.symbol = normalizeSymbol(o.symbol);
+  if (o.isin !== undefined) q.isin = validIsin(o.isin);
+  if (o.nature !== undefined) {
+    const n = String(o.nature).trim().toLowerCase();
+    if (n !== "consolidated" && n !== "standalone") throw new ValidationError("nature must be consolidated or standalone");
+    q.nature = n;
+  }
+  if (o.asOf !== undefined) q.as_of = validateDate(o.asOf, "asOf");
+  pageQuery(o, q);
   return q;
 }
 

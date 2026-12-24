@@ -102,7 +102,7 @@ describe("free key endpoints", () => {
   });
 });
 
-describe("pro endpoints", () => {
+describe("retail endpoints", () => {
   it("metrics", async () => {
     const { c, calls } = client([{ body: { data: [] } }]);
     await c.metrics("TCS", "nse", { from: "2026-01-01", to: "2026-08-31" });

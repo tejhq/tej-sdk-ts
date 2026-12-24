@@ -409,6 +409,103 @@ export interface ShareholdingLatestOptions extends ShareholdingQuery {
   asOf?: string;
 }
 
+export type ResultNature = "consolidated" | "standalone";
+export type ResultPeriod = "reporting" | "ytd" | "all";
+export type ResultFormat = "indas" | "bank" | "nbfc" | "nonindas";
+
+/**
+ * One period of one NSE results filing. Values are as filed and nothing is
+ * corrected; `flags` marks suspicious ones. Amounts are full rupees, EPS and
+ * face value rupees per share, ratios fractions (0.0111 is 1.11%).
+ */
+export interface QuarterlyResult {
+  isin: string;
+  isin_reported: string | null;
+  symbol: string;
+  company: string | null;
+  nature: ResultNature;
+  format: ResultFormat;
+  period_start: string | null;
+  period_end: string;
+  period_months: number | null;
+  is_reporting_period: boolean;
+  audited: boolean | null;
+  /** Exchange dissemination time, IST. Use this, not `period_end`, as the point-in-time date. */
+  broadcast_at: string | null;
+  is_revision: boolean;
+  revenue_from_operations: number | null;
+  other_income: number | null;
+  total_income: number | null;
+  total_expenses: number | null;
+  finance_costs: number | null;
+  depreciation: number | null;
+  exceptional_items: number | null;
+  profit_before_tax: number | null;
+  tax_expense: number | null;
+  profit_after_tax: number | null;
+  /** Null when `flags` has `owners_pat_zero`. */
+  pat_attributable_to_owners: number | null;
+  basic_eps: number | null;
+  diluted_eps: number | null;
+  paid_up_equity_capital: number | null;
+  face_value: number | null;
+  /** Banks report this instead of `revenue_from_operations`. */
+  interest_earned: number | null;
+  interest_expended: number | null;
+  operating_profit_before_provisions: number | null;
+  provisions: number | null;
+  impairment_on_financial_instruments: number | null;
+  gross_npa: number | null;
+  net_npa: number | null;
+  gross_npa_ratio: number | null;
+  net_npa_ratio: number | null;
+  cet1_ratio: number | null;
+  additional_tier1_ratio: number | null;
+  return_on_assets: number | null;
+  /** Empty when nothing looks wrong. */
+  flags: string[];
+  xbrl_url: string | null;
+}
+
+export interface ResultsLatestOptions {
+  /** NSE symbol. Not with `isin`. */
+  symbol?: string;
+  isin?: string;
+  /** Default both. */
+  nature?: ResultNature;
+  /** Only versions broadcast on or before this IST day. Needs Quant. */
+  asOf?: string;
+  /** 1 to 2000. */
+  limit?: number;
+  /** 0 to 100000. */
+  offset?: number;
+}
+
+export interface ResultsOptions extends ResultsLatestOptions {
+  /** `reporting` (server default), `ytd` or `all`. */
+  period?: ResultPeriod;
+  /** Inclusive start on `period_end`, `YYYY-MM-DD`. */
+  from?: string;
+  /** Inclusive end on `period_end`, `YYYY-MM-DD`. */
+  to?: string;
+  /** Every filed version, not only the newest per period. Needs Quant. */
+  revisions?: boolean;
+}
+
+export interface ResultsMeta {
+  count: number;
+  limit?: number;
+  offset?: number;
+  truncated?: boolean;
+  plan?: "free" | "retail" | "quant";
+  /** What the plan covers: `latest` on Free, `last_4` on Retail, `full` on Quant. */
+  history?: "latest" | "last_4" | "full";
+  /** True when older rows exist outside the plan. */
+  clipped?: boolean;
+  upgrade_url?: string;
+  hint?: string;
+}
+
 export interface Status {
   /** Last trading date the pipeline published. A stale date means a run was missed. */
   trading_date: string;

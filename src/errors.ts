@@ -41,8 +41,16 @@ export class BadRequestError extends TejError {}
  */
 export class AuthError extends TejError {}
 
-/** HTTP 402: endpoint needs a paid key, Retail or Pro. */
-export class ProRequiredError extends TejError {}
+/**
+ * HTTP 402: the endpoint or option needs a higher plan, Retail or Quant.
+ * `errorCode` is `pro_required` whichever plan is needed.
+ */
+export class PlanRequiredError extends TejError {}
+
+/** @deprecated Use `PlanRequiredError`. Same class. */
+export const ProRequiredError = PlanRequiredError;
+/** @deprecated Use `PlanRequiredError`. */
+export type ProRequiredError = PlanRequiredError;
 
 /** HTTP 404: resource not found. */
 export class NotFoundError extends TejError {}
@@ -60,7 +68,7 @@ export function fromStatus(status: number, message: string, opts: TejErrorOption
   const o = { ...opts, statusCode: status };
   if (status === 400) return new BadRequestError(message, o);
   if (status === 401) return new AuthError(message, o);
-  if (status === 402) return new ProRequiredError(message, o);
+  if (status === 402) return new PlanRequiredError(message, o);
   if (status === 404) return new NotFoundError(message, o);
   if (status === 429) return new RateLimitError(message, o);
   if (status >= 500 && status < 600) return new ServerError(message, o);
