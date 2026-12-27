@@ -236,9 +236,9 @@ await c.indexMembership({ symbol: "ZOMATO" }); // every index a stock was in, fo
 await c.indexMembership({ isin: "INE002A01018" });
 ```
 
-## Bulk parquet downloads (Retail and Quant)
+## Bulk parquet downloads (Quant)
 
-Whole parquet files up to the latest session: prices, adjusted prices, delivery, metrics, corporate actions, symbol history, universe, F&O, Greeks, F&O stats, deals, insider trades, SAST, pledges, shareholding, index membership and unusual activity. Quarterly results (`results`) need Quant. Each link request is one call.
+Whole parquet files up to the latest session: prices, adjusted prices, delivery, metrics, corporate actions, symbol history, universe, F&O, Greeks, F&O stats, deals, insider trades, SAST, pledges, shareholding, index membership, unusual activity and quarterly results. Each link request is one call.
 
 ```ts
 await c.bulkDatasets(); // names, exchanges, first years
@@ -298,10 +298,10 @@ const { url } = await c.bulkLink("fo", { year: 2026 }); // works 15 minutes, no 
 | `c.indexMembers(name, { date? })` | `GET /v1/index/{name}` | retail | `IndexMember[]` |
 | `c.indexChanges(name, { from?, to?, limit? })` | `GET /v1/index/{name}/changes` | retail | `IndexChange[]` |
 | `c.indexMembership({ symbol?, isin?, limit? })` | `GET /v1/index/membership` | retail | `IndexSpan[]` |
-| `c.bulkDatasets()` | `GET /v1/bulk` | retail | `BulkDataset[]` |
-| `c.bulkLink(name, { exchange?, year? })` | `GET /v1/bulk/{name}` | retail | `BulkLink` |
-| `c.bulkFetch(name, { exchange?, year? })` | same, then fetches the file | retail | `Response` |
-| `c.download(name, { dest?, exchange?, year? })` | same, then saves the file (Node, Bun, Deno) | retail | `string` (path) |
+| `c.bulkDatasets()` | `GET /v1/bulk` | quant | `BulkDataset[]` |
+| `c.bulkLink(name, { exchange?, year? })` | `GET /v1/bulk/{name}` | quant | `BulkLink` |
+| `c.bulkFetch(name, { exchange?, year? })` | same, then fetches the file | quant | `Response` |
+| `c.download(name, { dest?, exchange?, year? })` | same, then saves the file (Node, Bun, Deno) | quant | `string` (path) |
 | `c.health()`, `c.ready()` | `GET /health`, `GET /ready` | keyless | `Record<string, unknown>` |
 
 Every method listed under [Truncated results](#truncated-results) has an `Envelope` variant that returns `{ data, meta }`.
