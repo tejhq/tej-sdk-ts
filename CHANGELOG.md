@@ -8,6 +8,7 @@
 - List methods and `screener` now warn when more rows match than were returned, through `console.warn` or the new `onWarning` client option. No warning when you pass a smaller `limit` or an `offset`.
 - `shareholdingEnvelope`, `shareholdingLatestEnvelope`, `dealsEnvelope`, `insiderTradesEnvelope`, `sastEnvelope`, `pledgesEnvelope`, `indexChangesEnvelope` and `indexMembershipEnvelope`, with `meta.truncated`.
 - `ListMeta` and `DownloadOptions` types.
+- README: bulk parquet downloads are part of the Quant plan.
 
 ## 0.7.0
 

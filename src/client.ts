@@ -378,9 +378,9 @@ export class Client {
     return isRecord(body) ? (body as unknown as Envelope<UnusualRow[]> & { meta?: UnusualMeta }) : { data: [] };
   }
 
-  // ---- bulk parquet downloads (Retail and Quant) --------------------
+  // ---- bulk parquet downloads (Quant) -------------------------------
 
-  /** Datasets you can download whole, with exchanges and first years. Retail or Quant. */
+  /** Datasets you can download whole, with exchanges and first years. Quant. */
   async bulkDatasets(): Promise<BulkDataset[]> {
     return envelopeData<BulkDataset>(await this.get("/v1/bulk"));
   }
