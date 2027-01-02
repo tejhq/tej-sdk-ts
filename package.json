@@ -1,7 +1,7 @@
 {
   "name": "tejhq",
-  "version": "0.7.1",
-  "description": "TypeScript SDK for tej-api: open EOD market data for NSE and BSE.",
+  "version": "0.7.2",
+  "description": "NSE and BSE historical data in TypeScript: daily prices, adjusted prices, delivery %, expired options, index members and quarterly results.",
   "keywords": ["nse", "bse", "bhavcopy", "ohlcv", "market-data", "india", "stocks", "typescript"],
   "homepage": "https://tejhq.dev",
   "bugs": "https://github.com/tejhq/tej-sdk-ts/issues",
