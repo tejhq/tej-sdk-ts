@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.2
+
+- Documentation only: the README says where to find expired options, past index members, delisted stocks and results history, with new examples. No code changes.
+
 ## 0.7.1
 
 - Fixed: reading the body of `bulkFetch` now throws `NetworkError` when the file is cut short, on every runtime.

@@ -1,9 +1,23 @@
-# tejhq
+# tejhq: NSE and BSE historical data in TypeScript
 
 [![npm](https://img.shields.io/npm/v/tejhq.svg)](https://www.npmjs.com/package/tejhq)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-TypeScript SDK for [tej-api](https://api.tejhq.dev): open, free, end-of-day market data for NSE and BSE. No signup for prices, snapshots and corporate actions.
+End-of-day Indian stock market data from the [TejHQ API](https://tejhq.dev), built from files NSE and BSE publish. Daily data, not live quotes. No signup for prices, snapshots and corporate actions.
+
+| Data | From | Access |
+| --- | --- | --- |
+| Daily prices (OHLCV), corporate actions, delisted NSE stocks included | NSE 2010, BSE July 2024 | no key, 500 calls a day |
+| Prices adjusted for splits, bonuses and dividends | same | free key, 1,000 calls a day |
+| Delivery quantity and delivery % | NSE 2010, BSE July 2024 | free key |
+| Latest quarterly results of NSE companies | latest quarter | free key |
+| Option chain history, futures, IV and Greeks, [expired contracts included](https://tejhq.dev/expired-options-data) | NSE 2010 | Retail, ₹599 a month |
+| [NIFTY index members on any past date](https://tejhq.dev/nifty-constituents) | most from 2010 | Retail |
+| Screener, shareholding, insider trades, last 4 quarterly results | varies | Retail |
+| [Full quarterly results history](https://tejhq.dev/results) with revisions | June 2018 | Quant, ₹1,499 a month |
+| Bulk parquet files of every dataset, to the latest session | varies | Quant |
+
+Free keys need an email address, no card: [tejhq.dev/keys](https://tejhq.dev/keys). To check price data you already have, drop a CSV into the free checker at [tejhq.dev/check](https://tejhq.dev/check). The file stays in your browser.
 
 **Zero runtime dependencies.** Built on `fetch`, so it runs on Node 18+, Bun, Deno, Cloudflare Workers and browsers. Ships ESM and CommonJS with full type declarations. Rows come back as plain objects with the API's field names, ready for a chart, a table, or `JSON.stringify`.
 
@@ -34,6 +48,10 @@ console.log(all.length); // ~4100
 // Every symbol on one trading date
 const snap = await c.snapshot("nse", "2025-05-28");
 console.log(snap.length); // ~2300
+
+// Delisted stocks use the same call: HDFC last traded on 2023-07-12
+const old = await c.ohlcv("HDFC", "nse", { from: "2023-07-01", to: "2023-07-31" });
+console.log(old.at(-1)?.date, old.at(-1)?.close); // 2023-07-12 2724.3
 
 // Corporate actions: dividends, splits, bonuses
 const acts = await c.actions("RELIANCE");
@@ -136,6 +154,9 @@ await c.foExpiries("NIFTY", "2026-10-30");
 await c.foFutures("RELIANCE", { from: "2026-01-01" });
 await c.foContract("NIFTY", "2026-11-24", { strike: 23000, optionType: "CE", from: "2026-10-01" });
 await c.foContract("NIFTY", "2026-11-24"); // without strike: the future
+
+// An expired weekly option, day by day until it expired
+await c.foContract("NIFTY", "2024-06-06", { strike: 22000, optionType: "PE" });
 
 // Daily stats per expiry: pcr_oi, pcr_volume, max_pain, buildup, basis, rollover_pct, atm_iv, iv_skew
 await c.foStats("NIFTY", { from: "2026-11-01" });
@@ -363,17 +384,17 @@ try {
 
 ## Why a separate package
 
-[tej-api](https://github.com/tejhq/tej-api) is a Go service. [tej-sdk-py](https://github.com/tejhq/tej-sdk-py) is the Python client with the same surface. This package is the thin client that anyone can `npm install` and that releases on its own cadence as the API evolves.
+The [TejHQ API](https://tejhq.dev/docs) is a Go service. [tej-sdk-py](https://github.com/tejhq/tej-sdk-py) is the Python client with the same surface. This package is the thin client that anyone can `npm install` and that releases on its own cadence as the API evolves.
 
 ## Coverage
 
-- **NSE bhavcopy + corp actions**: 2010-01-04 to today, ~4,100 trading days, ~7M rows
+- **NSE bhavcopy + corp actions**: 2010-01-04 to today, ~4,200 trading days, ~7.4M rows
 - **BSE bhavcopy + corp actions**: 2024-07-08 to today, the SEBI CMTS cutover
 - **NSE delivery %**: 2010-01-04 to today, from the security-wise delivery position (MTO) file (free key)
 - **BSE delivery %**: 2024-07-08 to today, from the gross deliverables file (SCBSEALL) (free key)
 - **NSE F&O end of day**: 2010 to today, futures and options (Retail and Quant)
 - **NSE shareholding pattern**: December 2015 to today, per filing (Retail and Quant)
-- **NSE quarterly results**: as filed, every version kept (free key for the latest period, full history on Quant)
+- **NSE quarterly results**: June 2018 to today, as filed, every version kept (free key for the latest period, last 4 on Retail, full history on Quant)
 - **NSE bulk and block deals**: 2010 to today; insider trades and SAST: December 2015 to today; pledges: 2014 to today (Retail and Quant)
 - **NSE index membership**: broad and sectoral NIFTY indices, start date per index from `indices()` (Retail and Quant)
 - **Cron refresh**: weekdays 18:30 IST, 21:30 IST retry
